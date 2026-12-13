@@ -945,8 +945,7 @@ export function SettingsPage({
                   <p className="mt-1.5 text-xs text-muted-foreground">
                     Servers can't reach this computer by default, so FleetDeck
                     checks readiness by probing SSH. A public callback needs a
-                    tunnel such as Tailscale Funnel; see the boot callback item
-                    in the FleetDeck issue tracker.
+                    tunnel such as Tailscale Funnel.
                   </p>
                 </div>
                 <div>
