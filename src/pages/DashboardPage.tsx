@@ -79,6 +79,11 @@ export function DashboardPage({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
 
+  const openSsh = (name: string, ip: string) =>
+    runWithToast(() => openSshTerminal(ip), {
+      error: `Couldn't open a terminal for ${name}`,
+    });
+
   const powerWithToast = (
     srv: Pick<ResourceInfo, "id" | "name">,
     action: "on" | "off" | "reboot",
@@ -105,7 +110,7 @@ export function DashboardPage({
         if (srv.ip) void handleCopySsh(srv.id, srv.ip);
         break;
       case "open-ssh":
-        if (srv.ip) void openSshTerminal(srv.ip);
+        if (srv.ip) void openSsh(srv.name, srv.ip);
         break;
       case "reboot":
         void powerWithToast(srv, "reboot");
@@ -480,7 +485,9 @@ export function DashboardPage({
                                   {allowed.has("open-ssh") && (
                                     <Tooltip title="Open SSH in terminal">
                                       <TooltipTrigger
-                                        onPress={() => void openSshTerminal(ip)}
+                                        onPress={() =>
+                                          void openSsh(srv.name, ip)
+                                        }
                                         className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
                                       >
                                         <TerminalBrowser className="size-3.5" />
@@ -516,7 +523,7 @@ export function DashboardPage({
           )}
         </Card>
 
-        {rowMenu.data && (
+        {rowMenu.data && availableActions(rowMenu.data).size > 0 && (
           <ContextMenuOverlay
             isOpen={rowMenu.isOpen}
             onOpenChange={rowMenu.setOpen}
@@ -563,8 +570,13 @@ export function DashboardPage({
                     </span>
                   </div>
                   <p className="mt-1.5 text-xs text-text-secondary line-clamp-2">
-                    {ev.summary}
+                    {ev.title ?? ev.summary}
                   </p>
+                  {ev.title && ev.summary && ev.summary !== ev.title && (
+                    <p className="mt-0.5 text-[11px] text-text-tertiary line-clamp-2">
+                      {ev.summary}
+                    </p>
+                  )}
                 </div>
               ))
             )}
