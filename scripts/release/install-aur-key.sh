@@ -28,6 +28,14 @@ printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" |
 chmod 600 "${DEST}"
 
 if ! ssh-keygen -y -f "${DEST}" >/dev/null 2>&1; then
+  if grep -q -- "-----BEGIN PRIVATE KEY-----" "${DEST}"; then
+    # 1Password's default copy of an ed25519 key; Ubuntu 24.04's OpenSSH
+    # (9.6) can't load PKCS#8 ed25519 in any layout.
+    echo "AUR_SSH_PRIVATE_KEY is in PKCS#8 format (BEGIN PRIVATE KEY)." >&2
+    echo "Store it in OpenSSH format (BEGIN OPENSSH PRIVATE KEY) instead:" >&2
+    echo "op read 'op://<vault>/<item id>/private key?ssh-format=openssh'." >&2
+    exit 1
+  fi
   echo "AUR_SSH_PRIVATE_KEY is not a private key OpenSSH can load." >&2
   echo "Re-paste it with the BEGIN and END lines each on their own line," >&2
   echo "or set it from 1Password with ?ssh-format=openssh." >&2
