@@ -59,6 +59,7 @@ function ConnectedWorkspace({
     null,
   );
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const dismissedVersion = useRef<string | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
 
   const ensureInitialized = useMutation(api.settings.ensureInitialized);
@@ -172,7 +173,10 @@ function ConnectedWorkspace({
       (status) => {
         if (status.availableVersion) {
           setAvailableUpdate(status);
-          setUpdateDismissed(false);
+          // Re-announce only a different version, so "Later" sticks.
+          if (status.availableVersion !== dismissedVersion.current) {
+            setUpdateDismissed(false);
+          }
         }
       },
     ).then((fn) => {
@@ -247,7 +251,10 @@ function ConnectedWorkspace({
         availableUpdate={updateDismissed ? null : availableUpdate}
         installingUpdate={installingUpdate}
         onInstallUpdate={() => void handleInstallUpdate()}
-        onDismissUpdate={() => setUpdateDismissed(true)}
+        onDismissUpdate={() => {
+          dismissedVersion.current = availableUpdate?.availableVersion ?? null;
+          setUpdateDismissed(true);
+        }}
         backendReady={backendConfig.ready}
       >
         {section === "dashboard" && (

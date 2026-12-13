@@ -731,7 +731,9 @@ export function SettingsPage({
                           setUpdateInfo(res);
                           if (!res.availableVersion) {
                             setFeedback(
-                              `FleetDeck v${res.currentVersion} is up to date.`,
+                              res.mode === "unavailable"
+                                ? "Updates aren't available for this build."
+                                : `FleetDeck v${res.currentVersion} is up to date.`,
                             );
                           }
                         } catch (err) {

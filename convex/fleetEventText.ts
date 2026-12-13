@@ -40,10 +40,12 @@ export function describeFleetEvent(
         tone: "info",
         notify: false,
       });
-      const loud = (
-        title: string,
-        tone: FleetEventTone,
-      ): FleetEventText => ({ title, body: "", tone, notify: true });
+      const loud = (title: string, tone: FleetEventTone): FleetEventText => ({
+        title,
+        body: "",
+        tone,
+        notify: true,
+      });
       const transition = quiet(
         `${kind === "server" ? who : (name ?? "A resource")}: ${event.previous} → ${event.status}`,
       );

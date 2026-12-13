@@ -12,12 +12,14 @@ Fixes from testing v0.1.0 on Linux: one copy of the app at a time, working copy 
 - The server inspector follows the server's live state, so it no longer keeps offering Reboot after the server is destroyed.
 - Open SSH keeps the terminal open and shows ssh's error when the connection fails (Linux and Windows), instead of closing the window at once.
 - Launching from the AppImage no longer leaks the AppImage's environment into the terminal that Open SSH opens, and your own `PATH` is kept.
-- Servers on a provider with no public boot callback no longer trigger a false "didn't report its boot" warning.
+- Without a public boot callback URL, servers no longer trigger a false "didn't report its boot" warning.
 - FleetDeck installed from the AUR (or another package manager) no longer downloads updates it can't install. It says a new version is out and to update with the package manager.
 
 ### Added
 
-- In-app toasts report the result of every server action, success or failure.
+- In-app toasts report the result of every server action, success or failure, including Open SSH.
+- Snapshots notify you, by name, when they are ready or fail.
+- The Activity feed shows a plain-English line for each event, such as "web-1 is running".
 - Notifications tell you, by name, when a server comes up, fails or is destroyed. They appear in the app, and as a system notification when the window isn't focused.
 - Settings explains how FleetDeck checks that a server is ready.
 

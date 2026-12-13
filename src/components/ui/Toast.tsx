@@ -18,13 +18,17 @@ export function Toast({ isDark }: { isDark: boolean }) {
           "--normal-bg": "hsl(var(--card))",
           "--normal-text": "hsl(var(--card-foreground))",
           "--normal-border": "hsl(var(--border))",
-          "--success-bg": "hsl(var(--card))",
-          "--success-text": "hsl(var(--status-running))",
-          "--success-border": "hsl(var(--status-running) / 0.4)",
-          "--error-bg": "hsl(var(--card))",
-          "--error-text": "hsl(var(--destructive))",
-          "--error-border": "hsl(var(--destructive) / 0.4)",
         } as React.CSSProperties,
+        // sonner's --success-*/--error-* variables only apply with richColors,
+        // so colour each type through its class instead.
+        classNames: {
+          success:
+            "!border-[hsl(var(--status-running)/0.5)] [&_[data-icon]]:!text-[hsl(var(--status-running))]",
+          error:
+            "!border-[hsl(var(--destructive)/0.5)] [&_[data-icon]]:!text-[hsl(var(--destructive))]",
+          warning:
+            "!border-[hsl(var(--status-pending)/0.5)] [&_[data-icon]]:!text-[hsl(var(--status-pending))]",
+        },
       }}
     />
   );
