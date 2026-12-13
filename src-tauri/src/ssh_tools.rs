@@ -59,6 +59,41 @@ pub async fn probe_tcp_port(host: &str, port: u16, timeout_ms: u64) -> bool {
     )
 }
 
+/// Shell run inside the terminal: keeps the window open when ssh fails so its
+/// error can be read. The target arrives as `$1`, never interpolated.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const SSH_WRAPPER: &str = r#"ssh -- "$1"; code=$?; if [ "$code" -ne 0 ]; then printf '\nssh exited with code %s. Press Enter to close.' "$code"; read -r _; fi"#;
+
+/// Terminal argv: the emulator's own prefix, then `sh -c <wrapper> fleetdeck-ssh <target>`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn linux_terminal_argv(prefix: &[&str], target: &str) -> Vec<String> {
+    prefix
+        .iter()
+        .copied()
+        .chain(["sh", "-c", SSH_WRAPPER, "fleetdeck-ssh", target])
+        .map(String::from)
+        .collect()
+}
+
+/// Names of environment variables an AppImage injected (so a child terminal
+/// does not load the image's libraries). Empty when not running in an AppImage.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn appimage_env_to_remove(vars: &[(String, String)]) -> Vec<String> {
+    let Some((_, appdir)) = vars.iter().find(|(k, v)| k == "APPDIR" && !v.is_empty()) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    for (k, v) in vars {
+        if v.contains(appdir.as_str()) && !names.contains(k) {
+            names.push(k.clone());
+        }
+    }
+    names
+}
+
 /// Opens the OS default terminal running `ssh <user>@<host>`.
 pub fn open_ssh_terminal(host: &str, user: &str) -> Result<(), String> {
     // Reject anything other than clean IP/hostname + username characters
@@ -90,7 +125,7 @@ pub fn open_ssh_terminal(host: &str, user: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         Command::new("cmd")
-            .args(["/C", "start", "ssh", &target])
+            .args(["/C", "start", "FleetDeck SSH", "cmd", "/K", "ssh", &target])
             .spawn()
             .map_err(|e| e.to_string())?;
         return Ok(());
@@ -99,20 +134,70 @@ pub fn open_ssh_terminal(host: &str, user: &str) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     {
         let terminals: [(&str, &[&str]); 6] = [
-            ("ghostty", &["-e", "ssh"]),
-            ("kitty", &["ssh"]),
-            ("alacritty", &["-e", "ssh"]),
-            ("wezterm", &["start", "--", "ssh"]),
-            ("gnome-terminal", &["--", "ssh"]),
-            ("xterm", &["-e", "ssh"]),
+            ("ghostty", &["-e"]),
+            ("kitty", &[]),
+            ("alacritty", &["-e"]),
+            ("wezterm", &["start", "--"]),
+            ("gnome-terminal", &["--"]),
+            ("xterm", &["-e"]),
         ];
-        for (bin, args) in terminals {
+        let env: Vec<(String, String)> = std::env::vars().collect();
+        let removals = appimage_env_to_remove(&env);
+        for (bin, prefix) in terminals {
             let mut cmd = Command::new(bin);
-            cmd.args(args).arg(&target);
+            cmd.args(linux_terminal_argv(prefix, &target));
+            for name in &removals {
+                cmd.env_remove(name);
+            }
             if cmd.spawn().is_ok() {
                 return Ok(());
             }
         }
         Err("no supported terminal emulator found (tried ghostty, kitty, alacritty, wezterm, gnome-terminal, xterm)".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn linux_argv_wraps_ssh_in_a_shell() {
+        assert_eq!(
+            linux_terminal_argv(&["-e"], "root@1.2.3.4"),
+            vec![
+                "-e",
+                "sh",
+                "-c",
+                SSH_WRAPPER,
+                "fleetdeck-ssh",
+                "root@1.2.3.4"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_appimage_no_removals() {
+        let vars = vec![
+            ("HOME".to_string(), "/home/u".to_string()),
+            ("PATH".to_string(), "/usr/bin".to_string()),
+        ];
+        assert!(appimage_env_to_remove(&vars).is_empty());
+    }
+
+    #[test]
+    fn appimage_vars_removed() {
+        let vars = vec![
+            ("APPDIR".to_string(), "/tmp/.mount_x".to_string()),
+            (
+                "LD_LIBRARY_PATH".to_string(),
+                "/tmp/.mount_x/usr/lib:/usr/lib".to_string(),
+            ),
+            ("HOME".to_string(), "/home/u".to_string()),
+        ];
+        let removed = appimage_env_to_remove(&vars);
+        assert!(removed.contains(&"APPDIR".to_string()));
+        assert!(removed.contains(&"LD_LIBRARY_PATH".to_string()));
+        assert!(!removed.contains(&"HOME".to_string()));
     }
 }
