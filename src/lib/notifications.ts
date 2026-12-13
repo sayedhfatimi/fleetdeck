@@ -19,7 +19,8 @@ export async function notifyDesktop(
     if (granted) {
       sendNotification({ title, body });
     }
-  } catch {
-    // Ignore OS notification daemon errors on headless environments
+  } catch (err) {
+    // Headless environments have no notification daemon; log, don't throw.
+    console.warn("Desktop notification failed", err);
   }
 }

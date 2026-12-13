@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { copyText } from "@/lib/clipboard";
 
 export type BackendConfig = {
   convexUrl: string;
@@ -22,11 +23,14 @@ export type LocalSshKey = {
   comment: string | null;
 };
 
+export type UpdateMode = "selfUpdate" | "packageManager" | "unavailable";
+
 export type UpdateStatus = {
   currentVersion: string;
   availableVersion: string | null;
   notes: string | null;
   readyToInstall: boolean;
+  mode: UpdateMode;
 };
 
 export type ProviderCredentialPayload =
@@ -121,7 +125,7 @@ export async function openSshTerminal(
   user = "root",
 ): Promise<void> {
   if (!isTauriRuntime()) {
-    await navigator.clipboard?.writeText(`ssh ${user}@${host}`);
+    await copyText(`ssh ${user}@${host}`, "SSH command");
     return;
   }
   await invoke("open_ssh_terminal", { host, user });
@@ -139,6 +143,7 @@ export async function checkForUpdate(): Promise<UpdateStatus> {
       availableVersion: null,
       notes: null,
       readyToInstall: false,
+      mode: "unavailable",
     };
   }
   return await invoke<UpdateStatus>("check_for_update");

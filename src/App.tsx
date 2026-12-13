@@ -20,6 +20,7 @@ import { AppShell, type NavSection } from "@/components/layout/AppShell";
 import { BrandLockup } from "@/components/ui/BrandLockup";
 import { Button } from "@/components/ui/Button";
 import { CommandPalette } from "@/components/ui/CommandPalette";
+import { Toast } from "@/components/ui/Toast";
 import { useFleetNotifications } from "@/hooks/useFleetNotifications";
 import { useTheme } from "@/hooks/useTheme";
 import { formatMultiCurrencyTotals, parseFxRates } from "@/lib/currency";
@@ -47,7 +48,7 @@ function ConnectedWorkspace({
 }: {
   backendConfig: BackendConfig;
 }) {
-  const { mode, setMode } = useTheme();
+  const { mode, isDark, setMode } = useTheme();
   useFleetNotifications();
   const [section, setSection] = useState<NavSection>("dashboard");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
@@ -58,6 +59,7 @@ function ConnectedWorkspace({
     null,
   );
   const [updateDismissed, setUpdateDismissed] = useState(false);
+  const dismissedVersion = useRef<string | null>(null);
   const [installingUpdate, setInstallingUpdate] = useState(false);
 
   const ensureInitialized = useMutation(api.settings.ensureInitialized);
@@ -171,7 +173,10 @@ function ConnectedWorkspace({
       (status) => {
         if (status.availableVersion) {
           setAvailableUpdate(status);
-          setUpdateDismissed(false);
+          // Re-announce only a different version, so "Later" sticks.
+          if (status.availableVersion !== dismissedVersion.current) {
+            setUpdateDismissed(false);
+          }
         }
       },
     ).then((fn) => {
@@ -210,6 +215,7 @@ function ConnectedWorkspace({
 
   return (
     <>
+      <Toast isDark={isDark} />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
@@ -245,7 +251,10 @@ function ConnectedWorkspace({
         availableUpdate={updateDismissed ? null : availableUpdate}
         installingUpdate={installingUpdate}
         onInstallUpdate={() => void handleInstallUpdate()}
-        onDismissUpdate={() => setUpdateDismissed(true)}
+        onDismissUpdate={() => {
+          dismissedVersion.current = availableUpdate?.availableVersion ?? null;
+          setUpdateDismissed(true);
+        }}
         backendReady={backendConfig.ready}
       >
         {section === "dashboard" && (

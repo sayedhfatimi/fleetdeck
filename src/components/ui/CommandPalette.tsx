@@ -28,6 +28,9 @@ import {
 } from "react-aria-components";
 import type { NavSection } from "@/components/layout/AppShell";
 import type { ThemeMode } from "@/hooks/useTheme";
+import { copyText } from "@/lib/clipboard";
+import { runWithToast } from "@/lib/feedback";
+import { availableActions } from "@/lib/resourceActions";
 import { openSshTerminal } from "@/lib/tauri";
 
 type PaletteCommand = {
@@ -190,9 +193,7 @@ export function CommandPalette({
     ];
 
     for (const srv of serversPage?.page ?? []) {
-      if (srv.status === "deleted" || srv.status === "failed" || !srv.ip) {
-        continue;
-      }
+      if (!availableActions(srv).has("copy-ssh") || !srv.ip) continue;
       const ip = srv.ip;
       items.push({
         id: `ssh-copy-${srv.id}`,
@@ -200,7 +201,7 @@ export function CommandPalette({
         group: "Instances",
         hint: ip,
         icon: <Copy01 className="size-4" />,
-        run: () => void navigator.clipboard?.writeText(`ssh root@${ip}`),
+        run: () => void copyText(`ssh root@${ip}`, "SSH command"),
       });
       items.push({
         id: `ssh-term-${srv.id}`,
@@ -208,7 +209,10 @@ export function CommandPalette({
         group: "Instances",
         hint: ip,
         icon: <TerminalBrowser className="size-4" />,
-        run: () => void openSshTerminal(ip),
+        run: () =>
+          void runWithToast(() => openSshTerminal(ip), {
+            error: `Couldn't open a terminal for ${srv.name}`,
+          }),
       });
     }
 

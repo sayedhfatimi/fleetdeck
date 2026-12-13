@@ -284,7 +284,14 @@ export function ActivityPage() {
                     {formatRelativeTime(ev.createdAt)}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-text-secondary">{ev.summary}</p>
+                <p className="mt-1 text-xs text-text-secondary">
+                  {ev.title ?? ev.summary}
+                </p>
+                {ev.title && ev.summary && ev.summary !== ev.title && (
+                  <p className="mt-0.5 text-xs text-text-tertiary">
+                    {ev.summary}
+                  </p>
+                )}
               </div>
             ))
           )}

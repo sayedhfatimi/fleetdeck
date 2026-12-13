@@ -4,6 +4,7 @@
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::utils::config::BundleType;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
@@ -18,6 +19,35 @@ pub struct UpdaterState {
     pub downloaded_bytes: Option<Vec<u8>>,
 }
 
+/// How this copy of FleetDeck gets updated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateMode {
+    /// FleetDeck downloads and installs updates itself.
+    SelfUpdate,
+    /// Installed by a system package manager: only tell the user a version exists.
+    PackageManager,
+    /// No update channel (dev builds, unknown bundles).
+    Unavailable,
+}
+
+/// Decides the update mode from the OS and how the binary was bundled.
+pub fn update_mode(os: &str, bundle: Option<BundleType>) -> UpdateMode {
+    match (os, bundle) {
+        ("linux", Some(BundleType::AppImage)) => UpdateMode::SelfUpdate,
+        ("linux", Some(BundleType::Deb | BundleType::Rpm | BundleType::Pacman)) => {
+            UpdateMode::PackageManager
+        }
+        ("windows", Some(BundleType::Nsis | BundleType::Msi)) => UpdateMode::SelfUpdate,
+        ("macos", _) => UpdateMode::SelfUpdate,
+        _ => UpdateMode::Unavailable,
+    }
+}
+
+fn current_update_mode() -> UpdateMode {
+    update_mode(std::env::consts::OS, tauri::utils::platform::bundle_type())
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
@@ -25,6 +55,7 @@ pub struct UpdateStatus {
     pub available_version: Option<String>,
     pub notes: Option<String>,
     pub ready_to_install: bool,
+    pub mode: UpdateMode,
 }
 
 fn env_var_non_empty(key: &str) -> Option<String> {
@@ -85,11 +116,38 @@ pub async fn check_and_download(
     updater_state: &Arc<Mutex<UpdaterState>>,
 ) -> Result<UpdateStatus, String> {
     let current = current_version();
+    let mode = current_update_mode();
+
+    if mode == UpdateMode::Unavailable {
+        return Ok(UpdateStatus {
+            current_version: current,
+            available_version: None,
+            notes: None,
+            ready_to_install: false,
+            mode,
+        });
+    }
+
     let updater = configured_updater(app)?;
     let maybe_update = updater
         .check()
         .await
         .map_err(|err| format!("Update check failed: {err}"))?;
+
+    if mode == UpdateMode::PackageManager {
+        // The package manager owns updates: report the version, never download.
+        let status = UpdateStatus {
+            current_version: current,
+            available_version: maybe_update.as_ref().map(|u| u.version.clone()),
+            notes: maybe_update.and_then(|u| u.body),
+            ready_to_install: false,
+            mode,
+        };
+        if status.available_version.is_some() {
+            let _ = app.emit("fleetdeck://update-available", &status);
+        }
+        return Ok(status);
+    }
 
     let cached = updater_state
         .lock()
@@ -110,6 +168,7 @@ pub async fn check_and_download(
                 available_version: cached.0,
                 notes: cached.1,
                 ready_to_install: true,
+                mode,
             };
             let _ = app.emit("fleetdeck://update-available", &status);
             return Ok(status);
@@ -119,6 +178,7 @@ pub async fn check_and_download(
             available_version: None,
             notes: None,
             ready_to_install: false,
+            mode,
         });
     };
 
@@ -131,6 +191,7 @@ pub async fn check_and_download(
             available_version: Some(version),
             notes,
             ready_to_install: true,
+            mode,
         };
         let _ = app.emit("fleetdeck://update-available", &status);
         return Ok(status);
@@ -152,6 +213,7 @@ pub async fn check_and_download(
         available_version: Some(version),
         notes,
         ready_to_install: true,
+        mode,
     };
     let _ = app.emit("fleetdeck://update-available", &status);
     Ok(status)
@@ -161,6 +223,13 @@ pub async fn install_pending_update(
     app: &AppHandle,
     updater_state: &Arc<Mutex<UpdaterState>>,
 ) -> Result<(), String> {
+    if current_update_mode() != UpdateMode::SelfUpdate {
+        return Err(
+            "This copy of FleetDeck is managed by your package manager. Update it there."
+                .to_string(),
+        );
+    }
+
     let updater = configured_updater(app)?;
     let update = updater
         .check()
@@ -215,4 +284,50 @@ pub fn spawn_periodic_updater(app: AppHandle, updater_state: Arc<Mutex<UpdaterSt
             tokio::time::sleep(Duration::from_secs(UPDATE_CHECK_INTERVAL_SECS)).await;
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::utils::config::BundleType;
+
+    #[test]
+    fn linux_appimage_self_updates() {
+        assert_eq!(
+            update_mode("linux", Some(BundleType::AppImage)),
+            UpdateMode::SelfUpdate
+        );
+    }
+
+    #[test]
+    fn linux_packages_use_the_package_manager() {
+        for bundle in [BundleType::Deb, BundleType::Rpm, BundleType::Pacman] {
+            assert_eq!(
+                update_mode("linux", Some(bundle)),
+                UpdateMode::PackageManager
+            );
+        }
+    }
+
+    #[test]
+    fn windows_installers_self_update() {
+        for bundle in [BundleType::Nsis, BundleType::Msi] {
+            assert_eq!(update_mode("windows", Some(bundle)), UpdateMode::SelfUpdate);
+        }
+    }
+
+    #[test]
+    fn macos_self_updates() {
+        assert_eq!(
+            update_mode("macos", Some(BundleType::App)),
+            UpdateMode::SelfUpdate
+        );
+        assert_eq!(update_mode("macos", None), UpdateMode::SelfUpdate);
+    }
+
+    #[test]
+    fn unknown_bundle_is_unavailable() {
+        assert_eq!(update_mode("linux", None), UpdateMode::Unavailable);
+        assert_eq!(update_mode("windows", None), UpdateMode::Unavailable);
+    }
 }

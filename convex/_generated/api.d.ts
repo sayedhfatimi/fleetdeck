@@ -12,6 +12,7 @@ import type * as adopt from "../adopt.js";
 import type * as constants from "../constants.js";
 import type * as crons from "../crons.js";
 import type * as fleet from "../fleet.js";
+import type * as fleetEventText from "../fleetEventText.js";
 import type * as http from "../http.js";
 import type * as infrastructure from "../infrastructure.js";
 import type * as reconciliation from "../reconciliation.js";
@@ -31,6 +32,7 @@ declare const fullApi: ApiFromModules<{
   constants: typeof constants;
   crons: typeof crons;
   fleet: typeof fleet;
+  fleetEventText: typeof fleetEventText;
   http: typeof http;
   infrastructure: typeof infrastructure;
   reconciliation: typeof reconciliation;

@@ -1,0 +1,49 @@
+# Changelog
+
+## 0.1.1 — 2026-12-13
+
+Fixes from testing v0.1.0 on Linux: one copy of the app at a time, working copy and paste, feedback for every action, and server states that match what the cloud says.
+
+### Fixed
+
+- Launching FleetDeck a second time brings the running window forward instead of starting another copy (and a second local Convex backend on the same database).
+- Copy and paste work on Linux, including Wayland, by going through the native clipboard. A toast confirms a copy, or explains why it failed.
+- Actions are offered only when they make sense for a server's state. Destroyed servers are labelled "Destroyed", are hidden unless "Show destroyed" is on, and offer no actions.
+- The server inspector follows the server's live state, so it no longer keeps offering Reboot after the server is destroyed.
+- Open SSH keeps the terminal open and shows ssh's error when the connection fails (Linux and Windows), instead of closing the window at once.
+- Launching from the AppImage no longer leaks the AppImage's environment into the terminal that Open SSH opens, and your own `PATH` is kept.
+- Without a public boot callback URL, servers no longer trigger a false "didn't report its boot" warning.
+- FleetDeck installed from the AUR (or another package manager) no longer downloads updates it can't install. It says a new version is out and to update with the package manager.
+
+### Added
+
+- In-app toasts report the result of every server action, success or failure, including Open SSH.
+- Snapshots notify you, by name, when they are ready or fail.
+- The Activity feed shows a plain-English line for each event, such as "web-1 is running".
+- Notifications tell you, by name, when a server comes up, fails or is destroyed. They appear in the app, and as a system notification when the window isn't focused.
+- Settings explains how FleetDeck checks that a server is ready.
+
+## 0.1.0 — 2026-12-13
+
+The first release: an open-source, bring-your-own-keys desktop control plane for cloud servers across Hetzner, AWS, GCP, Vultr, Linode and DigitalOcean, built on convex-fleet with a bundled local Convex backend.
+
+### Added
+
+- Provider credentials are kept in your operating system's keyring, never in the app's database.
+- Sandbox mode, with a simulated provider, to try FleetDeck without a cloud account.
+- Launch a server directly, or through failover regions that try the next region if one is unavailable.
+- Adopt servers that already exist in your cloud accounts.
+- A command palette (Cmd/Ctrl+K).
+- System notifications.
+- Reconciliation after your computer wakes from sleep, so the dashboard catches up with what changed meanwhile.
+- Custom FX rates, and burn-rate alerts.
+- Signed automatic updates.
+
+### Fixed
+
+Same-day re-release fixes, published to the existing v0.1.0 release:
+
+- The Windows installers (NSIS and MSI) now build.
+- A portable Windows zip is published.
+- A standalone macOS `.app.tar.gz` is published, and macOS automatic updates work.
+- `fleetdeck-bin` is published to the AUR.

@@ -6,6 +6,7 @@ import {
   type FleetOptions,
   onEventArgs,
   type ProviderCredentials,
+  type ResourceKind,
 } from "@sayedhfatimi/convex-fleet";
 import type {
   GenericActionCtx,
@@ -21,6 +22,7 @@ import {
   internalQuery,
 } from "./_generated/server";
 import { MVP_PROVIDERS } from "./constants";
+import { describeFleetEvent } from "./fleetEventText";
 
 type AnyCtx =
   | GenericQueryCtx<DataModel>
@@ -308,18 +310,39 @@ export const onEvent = internalMutation({
     const provider =
       typeof record.provider === "string" ? record.provider : undefined;
 
-    const parts = [kind];
-    if (typeof record.name === "string") parts.push(record.name);
-    if (account) parts.push(`(${account})`);
-    if (typeof record.reason === "string") parts.push(`— ${record.reason}`);
-    if (typeof record.message === "string") parts.push(`— ${record.message}`);
+    // Failover attempts carry their own id; the held server is `attemptOf`.
+    const heldId =
+      typeof record.attemptOf === "string" ? record.attemptOf : resourceId;
+    let name: string | undefined;
+    let resourceKind: ResourceKind | undefined;
+    let publicBootCallback = false;
+    try {
+      const { fleet, state } = await getFleet(ctx);
+      publicBootCallback = Boolean(state.settings?.bootCallbackUrl?.trim());
+      if (heldId) {
+        const info = await fleet.get(ctx, heldId);
+        name = info?.name || undefined;
+        resourceKind = info?.kind;
+      }
+    } catch {
+      // An unknown or purged id must never fail convex-fleet's callback.
+    }
+
+    const text = describeFleetEvent(
+      event,
+      { name, kind: resourceKind },
+      { publicBootCallback },
+    );
 
     await ctx.db.insert("fleetEvents", {
       kind,
       resourceId,
       account,
       provider,
-      summary: parts.join(" "),
+      summary: text.body,
+      title: text.title,
+      tone: text.tone,
+      notify: text.notify,
       payloadJson: JSON.stringify(event),
       createdAt: Date.now(),
     });

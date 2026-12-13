@@ -42,6 +42,7 @@ import {
   setProviderCredential,
   type UpdateStatus,
 } from "@/lib/tauri";
+import { updateNotice } from "@/lib/updates";
 
 export type SettingsTab = "providers" | "appearance" | "desktop" | "policy";
 
@@ -730,7 +731,9 @@ export function SettingsPage({
                           setUpdateInfo(res);
                           if (!res.availableVersion) {
                             setFeedback(
-                              `FleetDeck v${res.currentVersion} is up to date.`,
+                              res.mode === "unavailable"
+                                ? "Updates aren't available for this build."
+                                : `FleetDeck v${res.currentVersion} is up to date.`,
                             );
                           }
                         } catch (err) {
@@ -753,42 +756,47 @@ export function SettingsPage({
                   </div>
                 }
               />
-              {(updateInfo?.availableVersion || updateError) && (
+              {((updateInfo && updateNotice(updateInfo)) || updateError) && (
                 <div className="space-y-3 p-5">
                   {updateError && (
                     <div className="rounded-lg border border-border-error bg-bg-error-primary px-3.5 py-2.5 text-xs text-text-error-primary">
                       {updateError}
                     </div>
                   )}
-                  {updateInfo?.availableVersion && (
+                  {updateInfo && updateNotice(updateInfo) && (
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-brand/40 bg-bg-brand-primary px-4 py-3">
                       <div>
                         <div className="text-xs font-semibold text-text-primary">
-                          FleetDeck v{updateInfo.availableVersion} is ready to
-                          install
+                          {updateNotice(updateInfo)?.message}
                         </div>
-                        <p className="mt-0.5 text-[11px] text-text-secondary">
-                          Signature verified via minisign. Local Convex will
-                          flush cleanly before restarting.
-                        </p>
+                        {updateNotice(updateInfo)?.canInstall && (
+                          <p className="mt-0.5 text-[11px] text-text-secondary">
+                            Signature verified via minisign. Local Convex will
+                            flush cleanly before restarting.
+                          </p>
+                        )}
                       </div>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={installingUpdate}
-                        onClick={async () => {
-                          setInstallingUpdate(true);
-                          setUpdateError(null);
-                          try {
-                            await installUpdate();
-                          } catch (err) {
-                            setUpdateError((err as Error).message);
-                            setInstallingUpdate(false);
-                          }
-                        }}
-                      >
-                        {installingUpdate ? "Installing…" : "Install & Restart"}
-                      </Button>
+                      {updateNotice(updateInfo)?.canInstall && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={installingUpdate}
+                          onClick={async () => {
+                            setInstallingUpdate(true);
+                            setUpdateError(null);
+                            try {
+                              await installUpdate();
+                            } catch (err) {
+                              setUpdateError((err as Error).message);
+                              setInstallingUpdate(false);
+                            }
+                          }}
+                        >
+                          {installingUpdate
+                            ? "Installing…"
+                            : "Install & Restart"}
+                        </Button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -928,7 +936,7 @@ export function SettingsPage({
                   <FieldLabel label="Boot Deadline" />
                   <Input
                     className="font-mono"
-                    tooltip="Time convex-fleet waits after server creation before emitting a bootMissed event (e.g. 15m)."
+                    tooltip="How long a new server has to report its boot before it's marked as missed. Only used with a public boot callback URL."
                     value={bootDeadlineInput}
                     onChange={(e) => setBootDeadlineInput(e.target.value)}
                   />
@@ -942,6 +950,11 @@ export function SettingsPage({
                     value={bootCallbackInput}
                     onChange={(e) => setBootCallbackInput(e.target.value)}
                   />
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    Servers can't reach this computer by default, so FleetDeck
+                    checks readiness by probing SSH. A public callback needs a
+                    tunnel such as Tailscale Funnel.
+                  </p>
                 </div>
                 <div>
                   <FieldLabel label="Row Retention" />

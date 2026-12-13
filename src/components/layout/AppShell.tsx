@@ -31,9 +31,11 @@ import { Badge } from "@/components/ui/Badge";
 import { BrandLockup } from "@/components/ui/BrandLockup";
 import { Button } from "@/components/ui/Button";
 import type { ThemeMode } from "@/hooks/useTheme";
+import { copyText, readText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatRelativeTime } from "@/lib/currency";
 import type { UpdateStatus } from "@/lib/tauri";
+import { updateNotice } from "@/lib/updates";
 
 export type NavSection =
   | "dashboard"
@@ -143,14 +145,15 @@ export function AppShell({
     switch (String(key)) {
       case "copy": {
         if (ctx?.selectedText) {
-          void navigator.clipboard?.writeText(ctx.selectedText);
+          void copyText(ctx.selectedText, "text");
         }
         break;
       }
       case "paste": {
         const el = ctx?.editableEl;
-        if (el && navigator.clipboard?.readText) {
-          void navigator.clipboard.readText().then((clip) => {
+        if (el) {
+          void readText().then((clip) => {
+            if (clip === null) return;
             const start = el.selectionStart ?? el.value.length;
             const end = el.selectionEnd ?? el.value.length;
             const nextVal = `${el.value.slice(0, start)}${clip}${el.value.slice(end)}`;
@@ -333,18 +336,14 @@ export function AppShell({
 
       {/* Main Content Scroll Area with persistent Update & Sandbox bars + smooth page transition */}
       <main className="relative z-10 flex flex-1 flex-col overflow-hidden bg-transparent">
-        {availableUpdate?.availableVersion && (
+        {availableUpdate && updateNotice(availableUpdate) && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-brand/40 bg-bg-brand-primary/95 px-6 py-2.5 backdrop-blur-xs animate-[fd-page-in_180ms_cubic-bezier(0.16,1,0.3,1)_both] lg:px-8">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <Badge tone="success" dot>
-                Update Ready
+                {updateNotice(availableUpdate)?.badge}
               </Badge>
               <span className="text-text-primary">
-                FleetDeck{" "}
-                <strong className="font-mono">
-                  v{availableUpdate.availableVersion}
-                </strong>{" "}
-                has been downloaded and signature-verified.
+                {updateNotice(availableUpdate)?.message}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -353,7 +352,7 @@ export function AppShell({
                   Later
                 </Button>
               )}
-              {onInstallUpdate && (
+              {onInstallUpdate && updateNotice(availableUpdate)?.canInstall && (
                 <Button
                   variant="primary"
                   size="xs"
