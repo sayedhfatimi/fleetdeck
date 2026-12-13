@@ -120,20 +120,20 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: --target aarch64-apple-darwin --bundles dmg
+            args: --target aarch64-apple-darwin --bundles app,dmg
             triple: aarch64-apple-darwin
             host_triple: aarch64-apple-darwin
             asset_os: macos
             asset_arch: arm64
-            asset_kind: installer
+            asset_kind: ""
             upload_updater: true
           - platform: macos-latest
-            args: --target x86_64-apple-darwin --bundles dmg
+            args: --target x86_64-apple-darwin --bundles app,dmg
             triple: x86_64-apple-darwin
             host_triple: aarch64-apple-darwin
             asset_os: macos
             asset_arch: x64
-            asset_kind: installer
+            asset_kind: ""
             upload_updater: true
           - platform: ubuntu-22.04
             args: --bundles deb,rpm
@@ -159,6 +159,7 @@ jobs:
             asset_arch: x64
             asset_kind: installer
             upload_updater: true
+            portable: true
           - platform: windows-latest
             args: --bundles msi
             triple: x86_64-pc-windows-msvc
@@ -212,7 +213,11 @@ jobs:
             local tmpdir="tmp-sidecar-${triple}"
             mkdir -p "${tmpdir}"
             curl -fsSL "https://github.com/get-convex/convex-backend/releases/download/${CONVEX_BACKEND_RELEASE}/convex-local-backend-${triple}.zip" -o "${tmpdir}/backend.zip"
-            unzip -o "${tmpdir}/backend.zip" -d "${tmpdir}"
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -o "${tmpdir}/backend.zip" -d "${tmpdir}"
+            else
+              powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '${tmpdir}/backend.zip' -DestinationPath '${tmpdir}'"
+            fi
             if [[ "${triple}" == *windows* ]]; then
               mv "${tmpdir}/convex-local-backend.exe" "src-tauri/binaries/convex-local-backend-${triple}.exe"
             else
@@ -244,8 +249,14 @@ jobs:
           tagName: ${{ needs.release.outputs.tag }}
           releaseId: ${{ needs.release.outputs.release_id }}
           args: ${{ matrix.args }}
-          assetNamePattern: "fleetdeck_[version]_${{ matrix.asset_os }}_${{ matrix.asset_arch }}_${{ matrix.asset_kind }}[ext]"
+          assetNamePattern: "fleetdeck_[version]_${{ matrix.asset_os }}_${{ matrix.asset_arch }}${{ matrix.asset_kind && format('_{0}', matrix.asset_kind) || '' }}[ext]"
           includeUpdaterJson: ${{ matrix.upload_updater }}
+
+      - name: Package and upload portable Windows zip
+        if: ${{ matrix.portable }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: bun scripts/release/package-windows-portable.ts "${{ needs.release.outputs.tag }}"
 
   publish-aur:
     needs:

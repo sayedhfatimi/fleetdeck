@@ -159,8 +159,9 @@ try {
 
   const exitCode = await new Promise<number>((resolve, reject) => {
     const proc = spawn(
-      "bunx",
+      process.execPath,
       [
+        "x",
         "convex",
         "deploy",
         "--yes",

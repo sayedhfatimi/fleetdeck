@@ -7,6 +7,16 @@ on:
         description: "Existing release tag (for example: v0.1.0)"
         required: true
         type: string
+      windows_only:
+        description: "Build only Windows bundles (skip macOS and Linux)"
+        required: false
+        default: false
+        type: boolean
+      publish_aur:
+        description: "Also publish fleetdeck-bin to AUR after bundles finish"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -19,60 +29,96 @@ env:
   CONVEX_BACKEND_RELEASE: precompiled-2026-11-30-e48d3c8
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.matrix.outputs.include }}
+    steps:
+      - name: Select bundle targets
+        id: matrix
+        env:
+          WINDOWS_ONLY: ${{ inputs.windows_only }}
+        run: |
+          all=$(cat <<'JSON'
+          [
+            {
+              "platform": "macos-latest",
+              "args": "--target aarch64-apple-darwin --bundles app,dmg",
+              "triple": "aarch64-apple-darwin",
+              "host_triple": "aarch64-apple-darwin",
+              "asset_os": "macos",
+              "asset_arch": "arm64",
+              "asset_kind": "",
+              "upload_updater": true
+            },
+            {
+              "platform": "macos-latest",
+              "args": "--target x86_64-apple-darwin --bundles app,dmg",
+              "triple": "x86_64-apple-darwin",
+              "host_triple": "aarch64-apple-darwin",
+              "asset_os": "macos",
+              "asset_arch": "x64",
+              "asset_kind": "",
+              "upload_updater": true
+            },
+            {
+              "platform": "ubuntu-22.04",
+              "args": "--bundles deb,rpm",
+              "triple": "x86_64-unknown-linux-gnu",
+              "host_triple": "x86_64-unknown-linux-gnu",
+              "asset_os": "linux",
+              "asset_arch": "x64",
+              "asset_kind": "installer",
+              "upload_updater": false
+            },
+            {
+              "platform": "ubuntu-22.04",
+              "args": "--bundles appimage",
+              "triple": "x86_64-unknown-linux-gnu",
+              "host_triple": "x86_64-unknown-linux-gnu",
+              "asset_os": "linux",
+              "asset_arch": "x64",
+              "asset_kind": "standalone",
+              "upload_updater": true
+            },
+            {
+              "platform": "windows-latest",
+              "args": "--bundles nsis",
+              "triple": "x86_64-pc-windows-msvc",
+              "host_triple": "x86_64-pc-windows-msvc",
+              "asset_os": "windows",
+              "asset_arch": "x64",
+              "asset_kind": "installer",
+              "upload_updater": true,
+              "portable": true
+            },
+            {
+              "platform": "windows-latest",
+              "args": "--bundles msi",
+              "triple": "x86_64-pc-windows-msvc",
+              "host_triple": "x86_64-pc-windows-msvc",
+              "asset_os": "windows",
+              "asset_arch": "x64",
+              "asset_kind": "installer",
+              "upload_updater": false
+            }
+          ]
+          JSON
+          )
+          if [ "${WINDOWS_ONLY}" = "true" ]; then
+            filter='map(select(.platform == "windows-latest"))'
+          else
+            filter='.'
+          fi
+          echo "include=$(jq -c "${filter}" <<<"${all}")" >> "$GITHUB_OUTPUT"
+
   publish-tauri:
+    needs: plan
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin --bundles dmg
-            triple: aarch64-apple-darwin
-            host_triple: aarch64-apple-darwin
-            asset_os: macos
-            asset_arch: arm64
-            asset_kind: installer
-            upload_updater: true
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin --bundles dmg
-            triple: x86_64-apple-darwin
-            host_triple: aarch64-apple-darwin
-            asset_os: macos
-            asset_arch: x64
-            asset_kind: installer
-            upload_updater: true
-          - platform: ubuntu-22.04
-            args: --bundles deb,rpm
-            triple: x86_64-unknown-linux-gnu
-            host_triple: x86_64-unknown-linux-gnu
-            asset_os: linux
-            asset_arch: x64
-            asset_kind: installer
-            upload_updater: false
-          - platform: ubuntu-22.04
-            args: --bundles appimage
-            triple: x86_64-unknown-linux-gnu
-            host_triple: x86_64-unknown-linux-gnu
-            asset_os: linux
-            asset_arch: x64
-            asset_kind: standalone
-            upload_updater: true
-          - platform: windows-latest
-            args: --bundles nsis
-            triple: x86_64-pc-windows-msvc
-            host_triple: x86_64-pc-windows-msvc
-            asset_os: windows
-            asset_arch: x64
-            asset_kind: installer
-            upload_updater: true
-          - platform: windows-latest
-            args: --bundles msi
-            triple: x86_64-pc-windows-msvc
-            host_triple: x86_64-pc-windows-msvc
-            asset_os: windows
-            asset_arch: x64
-            asset_kind: installer
-            upload_updater: false
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
 
     runs-on: ${{ matrix.platform }}
 
@@ -120,7 +166,11 @@ jobs:
             local tmpdir="tmp-sidecar-${triple}"
             mkdir -p "${tmpdir}"
             curl -fsSL "https://github.com/get-convex/convex-backend/releases/download/${CONVEX_BACKEND_RELEASE}/convex-local-backend-${triple}.zip" -o "${tmpdir}/backend.zip"
-            unzip -o "${tmpdir}/backend.zip" -d "${tmpdir}"
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -o "${tmpdir}/backend.zip" -d "${tmpdir}"
+            else
+              powershell.exe -NoProfile -Command "Expand-Archive -Force -Path '${tmpdir}/backend.zip' -DestinationPath '${tmpdir}'"
+            fi
             if [[ "${triple}" == *windows* ]]; then
               mv "${tmpdir}/convex-local-backend.exe" "src-tauri/binaries/convex-local-backend-${triple}.exe"
             else
@@ -166,5 +216,42 @@ jobs:
           tagName: ${{ inputs.tag }}
           releaseId: ${{ steps.release_meta.outputs.release_id }}
           args: ${{ matrix.args }}
-          assetNamePattern: "fleetdeck_[version]_${{ matrix.asset_os }}_${{ matrix.asset_arch }}_${{ matrix.asset_kind }}[ext]"
+          assetNamePattern: "fleetdeck_[version]_${{ matrix.asset_os }}_${{ matrix.asset_arch }}${{ matrix.asset_kind && format('_{0}', matrix.asset_kind) || '' }}[ext]"
           includeUpdaterJson: ${{ matrix.upload_updater }}
+
+      - name: Package and upload portable Windows zip
+        if: ${{ matrix.portable }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: bun scripts/release/package-windows-portable.ts "${{ inputs.tag }}"
+
+  publish-aur:
+    needs: publish-tauri
+    runs-on: ubuntu-latest
+    if: ${{ inputs.publish_aur && !contains(inputs.tag, '-') }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup AUR SSH key
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "${AUR_SSH_PRIVATE_KEY}" ]; then
+            echo "AUR_SSH_PRIVATE_KEY secret is not configured" >&2
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "${AUR_SSH_PRIVATE_KEY}" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Publish fleetdeck-bin to AUR
+        env:
+          AUR_PACKAGE: fleetdeck-bin
+          GIT_SSH_COMMAND: ssh -i ~/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: ./scripts/release/publish-aur.sh "${{ inputs.tag }}"
