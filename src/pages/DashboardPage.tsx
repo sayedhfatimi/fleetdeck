@@ -461,27 +461,32 @@ export function DashboardPage({
                         {srv.ip
                           ? (() => {
                               const ip = srv.ip;
+                              const allowed = availableActions(srv);
                               return (
                                 <div className="flex items-center gap-1.5">
                                   <span className="select-text">{ip}</span>
-                                  <Tooltip title="Copy SSH command">
-                                    <TooltipTrigger
-                                      onPress={() =>
-                                        void handleCopySsh(srv.id, ip)
-                                      }
-                                      className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
-                                    >
-                                      <Copy01 className="size-3.5" />
-                                    </TooltipTrigger>
-                                  </Tooltip>
-                                  <Tooltip title="Open SSH in terminal">
-                                    <TooltipTrigger
-                                      onPress={() => void openSshTerminal(ip)}
-                                      className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
-                                    >
-                                      <TerminalBrowser className="size-3.5" />
-                                    </TooltipTrigger>
-                                  </Tooltip>
+                                  {allowed.has("copy-ssh") && (
+                                    <Tooltip title="Copy SSH command">
+                                      <TooltipTrigger
+                                        onPress={() =>
+                                          void handleCopySsh(srv.id, ip)
+                                        }
+                                        className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
+                                      >
+                                        <Copy01 className="size-3.5" />
+                                      </TooltipTrigger>
+                                    </Tooltip>
+                                  )}
+                                  {allowed.has("open-ssh") && (
+                                    <Tooltip title="Open SSH in terminal">
+                                      <TooltipTrigger
+                                        onPress={() => void openSshTerminal(ip)}
+                                        className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
+                                      >
+                                        <TerminalBrowser className="size-3.5" />
+                                      </TooltipTrigger>
+                                    </Tooltip>
+                                  )}
                                   {copiedId === srv.id && (
                                     <span className="text-[11px] text-text-success-primary">
                                       Copied
