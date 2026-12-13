@@ -69,6 +69,8 @@ if git diff --cached --quiet; then
 fi
 
 git commit -m "chore: update ${AUR_PACKAGE} to ${VERSION}"
-git push origin HEAD
+# The AUR only accepts master; an empty clone of a new package may start on
+# another branch, depending on git's init.defaultBranch.
+git push origin HEAD:master
 
 echo "Published ${AUR_PACKAGE} ${VERSION} to AUR"
