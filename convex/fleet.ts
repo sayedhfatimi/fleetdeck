@@ -6,6 +6,7 @@ import {
   type FleetOptions,
   onEventArgs,
   type ProviderCredentials,
+  type ResourceKind,
 } from "@sayedhfatimi/convex-fleet";
 import type {
   GenericActionCtx,
@@ -313,6 +314,7 @@ export const onEvent = internalMutation({
     const heldId =
       typeof record.attemptOf === "string" ? record.attemptOf : resourceId;
     let name: string | undefined;
+    let resourceKind: ResourceKind | undefined;
     let publicBootCallback = false;
     try {
       const { fleet, state } = await getFleet(ctx);
@@ -320,12 +322,17 @@ export const onEvent = internalMutation({
       if (heldId) {
         const info = await fleet.get(ctx, heldId);
         name = info?.name || undefined;
+        resourceKind = info?.kind;
       }
     } catch {
       // An unknown or purged id must never fail convex-fleet's callback.
     }
 
-    const text = describeFleetEvent(event, name, { publicBootCallback });
+    const text = describeFleetEvent(
+      event,
+      { name, kind: resourceKind },
+      { publicBootCallback },
+    );
 
     await ctx.db.insert("fleetEvents", {
       kind,

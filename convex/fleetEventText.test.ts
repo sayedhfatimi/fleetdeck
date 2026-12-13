@@ -1,4 +1,4 @@
-import type { FleetEvent } from "@sayedhfatimi/convex-fleet";
+import type { FleetEvent, ResourceKind } from "@sayedhfatimi/convex-fleet";
 import { describe, expect, it } from "vitest";
 import { describeFleetEvent } from "./fleetEventText";
 
@@ -8,8 +8,9 @@ function d(
   event: FleetEvent,
   name: string | undefined = "web-1",
   opts = quiet,
+  kind: ResourceKind | undefined = "server",
 ) {
-  return describeFleetEvent(event, name, opts);
+  return describeFleetEvent(event, { name, kind }, opts);
 }
 
 describe("describeFleetEvent", () => {
@@ -75,10 +76,10 @@ describe("describeFleetEvent", () => {
       type: "status",
       id: "x",
       previous: "created",
-      status: "booted",
+      status: "deleting",
     });
     expect(r).toMatchObject({
-      title: "web-1: created → booted",
+      title: "web-1: created → deleting",
       tone: "info",
       notify: false,
     });
@@ -190,9 +191,103 @@ describe("describeFleetEvent", () => {
   it("falls back to A server without a name", () => {
     const r = describeFleetEvent(
       { type: "status", id: "x", previous: "creating", status: "created" },
-      undefined,
+      {},
       quiet,
     );
     expect(r.title).toBe("A server is running");
+  });
+
+  it("an unknown kind behaves as a server", () => {
+    const r = d(
+      { type: "status", id: "x", previous: "creating", status: "created" },
+      "web-1",
+      quiet,
+      undefined,
+    );
+    expect(r).toMatchObject({ title: "web-1 is running", notify: true });
+  });
+
+  it("server creating to booted notifies as running", () => {
+    const r = d({
+      type: "status",
+      id: "x",
+      previous: "creating",
+      status: "booted",
+    });
+    expect(r).toMatchObject({
+      title: "web-1 is running",
+      tone: "success",
+      notify: true,
+    });
+  });
+
+  it("server created to booted is quiet", () => {
+    const r = d({
+      type: "status",
+      id: "x",
+      previous: "created",
+      status: "booted",
+    });
+    expect(r).toMatchObject({
+      title: "web-1 finished booting",
+      tone: "success",
+      notify: false,
+    });
+  });
+
+  it("a refused delete (deleting to created) is quiet", () => {
+    const r = d({
+      type: "status",
+      id: "x",
+      previous: "deleting",
+      status: "created",
+    });
+    expect(r).toMatchObject({
+      title: "web-1 is still running",
+      tone: "info",
+      notify: false,
+    });
+  });
+
+  it("an image reaching created announces the snapshot", () => {
+    const r = d(
+      { type: "status", id: "x", previous: "creating", status: "created" },
+      "snap-1",
+      quiet,
+      "image",
+    );
+    expect(r).toMatchObject({
+      title: "Snapshot snap-1 is ready",
+      tone: "success",
+      notify: true,
+    });
+  });
+
+  it("an image failing reports the snapshot", () => {
+    const r = d(
+      { type: "status", id: "x", previous: "creating", status: "failed" },
+      "snap-1",
+      quiet,
+      "image",
+    );
+    expect(r).toMatchObject({
+      title: "Snapshot snap-1 failed",
+      tone: "error",
+      notify: true,
+    });
+  });
+
+  it("other kinds are quiet transitions", () => {
+    const r = d(
+      { type: "status", id: "x", previous: "creating", status: "created" },
+      "fw-1",
+      quiet,
+      "firewall",
+    );
+    expect(r).toMatchObject({
+      title: "fw-1: creating → created",
+      tone: "info",
+      notify: false,
+    });
   });
 });

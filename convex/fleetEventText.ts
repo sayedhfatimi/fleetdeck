@@ -1,4 +1,4 @@
-import type { FleetEvent } from "@sayedhfatimi/convex-fleet";
+import type { FleetEvent, ResourceKind } from "@sayedhfatimi/convex-fleet";
 
 export type FleetEventTone = "success" | "error" | "warning" | "info";
 
@@ -17,56 +17,74 @@ const KIND_WORDS: Record<string, string> = {
   sshKey: "SSH key",
 };
 
+const FRESH = new Set(["requested", "creating", "unknown"]);
+
 /**
  * Turns a convex-fleet event into the copy and delivery rules FleetDeck shows.
- * `name` is the server's name when it could be looked up.
+ * `subject` is what the event is about: its name, and its kind when the lookup
+ * succeeded (an unknown kind is treated as a server).
  */
 export function describeFleetEvent(
   event: FleetEvent,
-  name: string | undefined,
+  subject: { name?: string; kind?: ResourceKind },
   opts: { publicBootCallback: boolean },
 ): FleetEventText {
+  const name = subject.name;
+  const kind = subject.kind ?? "server";
   const who = name ?? "A server";
   switch (event.type) {
     case "status": {
-      if (event.status === "created") {
-        return {
-          title: `${who} is running`,
-          body: "",
-          tone: "success",
-          notify: true,
-        };
-      }
-      if (event.status === "failed") {
-        if (event.failingOver) {
-          return {
-            title: `${who} failed; trying another region`,
-            body: "",
-            tone: "info",
-            notify: false,
-          };
-        }
-        return {
-          title: `${who} failed`,
-          body: "",
-          tone: "error",
-          notify: true,
-        };
-      }
-      if (event.status === "deleted") {
-        return {
-          title: `${who} was destroyed`,
-          body: "",
-          tone: "info",
-          notify: true,
-        };
-      }
-      return {
-        title: `${who}: ${event.previous} → ${event.status}`,
+      const quiet = (title: string): FleetEventText => ({
+        title,
         body: "",
         tone: "info",
         notify: false,
-      };
+      });
+      const loud = (
+        title: string,
+        tone: FleetEventTone,
+      ): FleetEventText => ({ title, body: "", tone, notify: true });
+      const transition = quiet(
+        `${kind === "server" ? who : (name ?? "A resource")}: ${event.previous} → ${event.status}`,
+      );
+      if (kind === "server") {
+        if (
+          (event.status === "created" || event.status === "booted") &&
+          FRESH.has(event.previous)
+        ) {
+          return loud(`${who} is running`, "success");
+        }
+        if (event.status === "booted" && event.previous === "created") {
+          return {
+            title: `${who} finished booting`,
+            body: "",
+            tone: "success",
+            notify: false,
+          };
+        }
+        if (event.status === "created" && event.previous === "deleting") {
+          return quiet(`${who} is still running`);
+        }
+        if (event.status === "failed") {
+          return event.failingOver
+            ? quiet(`${who} failed; trying another region`)
+            : loud(`${who} failed`, "error");
+        }
+        if (event.status === "deleted") {
+          return loud(`${who} was destroyed`, "info");
+        }
+        return transition;
+      }
+      if (kind === "image") {
+        const snap = name ?? "image";
+        if (event.status === "created" && FRESH.has(event.previous)) {
+          return loud(`Snapshot ${snap} is ready`, "success");
+        }
+        if (event.status === "failed" && !event.failingOver) {
+          return loud(`Snapshot ${snap} failed`, "error");
+        }
+      }
+      return transition;
     }
     case "booted":
       return {
