@@ -15,7 +15,7 @@ const STATUS_META: Record<ResourceStatus, { label: string; dotClass: string }> =
     created: { label: "Running", dotClass: "bg-status-running" },
     booted: { label: "Booted", dotClass: "bg-status-running" },
     deleting: { label: "Deleting", dotClass: "bg-status-pending" },
-    deleted: { label: "Stopped", dotClass: "bg-status-stopped" },
+    deleted: { label: "Destroyed", dotClass: "bg-status-stopped" },
     failed: { label: "Failed", dotClass: "bg-status-error" },
   };
 

@@ -38,6 +38,7 @@ import { EmptyState, SlideOver } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
 import { copyText } from "@/lib/clipboard";
 import { formatMoney, formatRelativeTime } from "@/lib/currency";
+import { runWithToast } from "@/lib/feedback";
 import {
   BASE_OS_IMAGES,
   formatLocationName,
@@ -47,6 +48,11 @@ import {
   getServerTypeOptions,
   getShortProviderLabel,
 } from "@/lib/providerCatalog";
+import {
+  availableActions,
+  isGone,
+  visibleInRegister,
+} from "@/lib/resourceActions";
 import { openSshTerminal, probeTcpPort } from "@/lib/tauri";
 
 export function InstancesPage({
@@ -91,19 +97,73 @@ export function InstancesPage({
   const snapshotServer = useMutation(api.servers.snapshotServer);
   const startAdopt = useMutation(api.adopt.startAdopt);
 
-  const [selected, setSelected] = useState<ResourceInfo | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showDestroyed, setShowDestroyed] = useState(false);
   const [adoptOpen, setAdoptOpen] = useState(false);
   const [sshReachable, setSshReachable] = useState<boolean | null>(null);
   const [probing, setProbing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
 
+  const powerWithToast = (
+    srv: Pick<ResourceInfo, "id" | "name">,
+    action: "on" | "off" | "reboot",
+  ) => {
+    const verb = {
+      on: ["Powering on", "power on"],
+      off: ["Powering off", "power off"],
+      reboot: ["Rebooting", "reboot"],
+    }[action];
+    return runWithToast(() => powerServer({ id: srv.id, action }), {
+      success: `${verb[0]} ${srv.name}`,
+      error: `Couldn't ${verb[1]} ${srv.name}`,
+    });
+  };
+
+  const snapshotWithToast = (srv: Pick<ResourceInfo, "id" | "name">) =>
+    runWithToast(
+      () =>
+        snapshotServer({
+          server: srv.id,
+          name: `${srv.name}-snap-${Date.now().toString(36).slice(-4)}`,
+        }),
+      {
+        success: `Snapshotting ${srv.name}`,
+        error: `Couldn't snapshot ${srv.name}`,
+      },
+    );
+
+  const protectWithToast = (
+    srv: Pick<ResourceInfo, "id" | "name" | "protected">,
+  ) =>
+    runWithToast(
+      () => setProtected({ id: srv.id, protected: !srv.protected }),
+      {
+        success: srv.protected
+          ? `Protection off for ${srv.name}`
+          : `Protection on for ${srv.name}`,
+        error: srv.protected
+          ? `Couldn't turn protection off for ${srv.name}`
+          : `Couldn't turn protection on for ${srv.name}`,
+      },
+    );
+
+  const destroyWithToast = (srv: Pick<ResourceInfo, "id" | "name">) =>
+    runWithToast(() => deleteResource({ id: srv.id }), {
+      success: `Destroying ${srv.name}`,
+      error: `Couldn't destroy ${srv.name}`,
+    });
+
   const handleServerMenuAction = (srv: ResourceInfo, key: string | number) => {
-    switch (String(key)) {
-      case "inspect":
-        setSelected(srv);
-        setSshReachable(null);
-        break;
+    const allowed = availableActions(srv);
+    const action = String(key);
+    if (action === "inspect") {
+      setSelectedId(srv.id);
+      setSshReachable(null);
+      return;
+    }
+    if (!allowed.has(action as never)) return;
+    switch (action) {
       case "copy-ip":
         if (srv.ip) void copyText(srv.ip, "IP address");
         break;
@@ -114,33 +174,93 @@ export function InstancesPage({
         if (srv.ip) void openSshTerminal(srv.ip);
         break;
       case "snapshot":
-        void snapshotServer({
-          server: srv.id,
-          name: `${srv.name}-snap-${Date.now().toString().slice(-4)}`,
-        });
+        void snapshotWithToast(srv);
         break;
       case "reboot":
-        void powerServer({ id: srv.id, action: "reboot" });
+        void powerWithToast(srv, "reboot");
         break;
-      case "power-toggle": {
-        const isOff =
-          srv.observed?.state === "off" || srv.observed?.state === "stopped";
-        void powerServer({
-          id: srv.id,
-          action: isOff ? "on" : "off",
-        });
+      case "power-on":
+        void powerWithToast(srv, "on");
         break;
-      }
+      case "power-off":
+        void powerWithToast(srv, "off");
+        break;
       case "protect-toggle":
-        void setProtected({ id: srv.id, protected: !srv.protected });
+        void protectWithToast(srv);
         break;
       case "delete":
-        if (!srv.protected) {
-          void deleteResource({ id: srv.id });
-          if (selected?.id === srv.id) setSelected(null);
-        }
+        if (!srv.protected) void destroyWithToast(srv);
         break;
     }
+  };
+
+  const rowItems = (srv: ResourceInfo, verbose: boolean) => {
+    const allowed = availableActions(srv);
+    const hasLifecycle =
+      allowed.has("snapshot") ||
+      allowed.has("reboot") ||
+      allowed.has("power-on") ||
+      allowed.has("power-off") ||
+      allowed.has("protect-toggle");
+    return (
+      <>
+        {allowed.has("copy-ip") && (
+          <Dropdown.Item id="copy-ip" icon={Copy01}>
+            {verbose ? `Copy IPv4 (${srv.ip})` : "Copy IPv4"}
+          </Dropdown.Item>
+        )}
+        {allowed.has("copy-ssh") && (
+          <Dropdown.Item id="copy-ssh" icon={Copy01}>
+            Copy SSH Command
+          </Dropdown.Item>
+        )}
+        {allowed.has("open-ssh") && (
+          <Dropdown.Item id="open-ssh" icon={TerminalBrowser}>
+            Open SSH Terminal
+          </Dropdown.Item>
+        )}
+        {allowed.has("open-ssh") && hasLifecycle && <Dropdown.Separator />}
+        {allowed.has("snapshot") && (
+          <Dropdown.Item id="snapshot" icon={Camera01}>
+            Snapshot
+          </Dropdown.Item>
+        )}
+        {allowed.has("reboot") && (
+          <Dropdown.Item id="reboot" icon={RefreshCw01}>
+            Soft Reboot
+          </Dropdown.Item>
+        )}
+        {allowed.has("power-on") && (
+          <Dropdown.Item id="power-on" icon={Power01}>
+            Power On
+          </Dropdown.Item>
+        )}
+        {allowed.has("power-off") && (
+          <Dropdown.Item id="power-off" icon={Power01}>
+            Power Off
+          </Dropdown.Item>
+        )}
+        {allowed.has("protect-toggle") && (
+          <Dropdown.Item
+            id="protect-toggle"
+            icon={srv.protected ? LockUnlocked01 : Lock01}
+          >
+            {srv.protected ? "Disable Protection" : "Enable Protection"}
+          </Dropdown.Item>
+        )}
+        {allowed.has("delete") && <Dropdown.Separator />}
+        {allowed.has("delete") && (
+          <Dropdown.Item
+            id="delete"
+            icon={Trash01}
+            destructive
+            isDisabled={srv.protected}
+          >
+            Delete Instance
+          </Dropdown.Item>
+        )}
+      </>
+    );
   };
 
   // Launch form state
@@ -194,7 +314,13 @@ export function InstancesPage({
   const [adoptLabelValue, setAdoptLabelValue] = useState("");
   const [adoptTenant, setAdoptTenant] = useState("");
 
-  const servers = serversPage?.page ?? [];
+  const allServers = serversPage?.page ?? [];
+  const servers = visibleInRegister(allServers, showDestroyed);
+  const destroyedCount = allServers.filter(
+    (x) => x.status === "deleted",
+  ).length;
+  const selected = allServers.find((x) => x.id === selectedId) ?? null;
+  const selectedActions = selected ? availableActions(selected) : null;
   const nameValid = name === "" || /^[a-z0-9-]{1,26}$/.test(name);
 
   const handleLaunch = async () => {
@@ -319,6 +445,19 @@ export function InstancesPage({
       <Card>
         <CardHeader
           title={`Server Register (${servers.length})`}
+          actions={
+            destroyedCount > 0 || showDestroyed ? (
+              <Button
+                variant="secondary"
+                size="xs"
+                onClick={() => setShowDestroyed((v) => !v)}
+              >
+                {showDestroyed
+                  ? `Hide destroyed (${destroyedCount})`
+                  : `Show destroyed (${destroyedCount})`}
+              </Button>
+            ) : undefined
+          }
           description="Click to inspect, or right-click any instance row for quick actions."
         />
         {servers.length === 0 ? (
@@ -367,7 +506,7 @@ export function InstancesPage({
                     key={srv.id}
                     {...rowMenu.getTriggerProps(srv)}
                     onClick={() => {
-                      setSelected(srv);
+                      setSelectedId(srv.id);
                       setSshReachable(null);
                     }}
                     className="cursor-pointer transition-colors hover:bg-bg-secondary/70"
@@ -438,75 +577,7 @@ export function InstancesPage({
                             <Dropdown.Item id="inspect" icon={Eye}>
                               Inspect Details
                             </Dropdown.Item>
-                            {srv.ip && (
-                              <Dropdown.Item id="copy-ip" icon={Copy01}>
-                                Copy IPv4
-                              </Dropdown.Item>
-                            )}
-                            {srv.ip && (
-                              <Dropdown.Item id="copy-ssh" icon={Copy01}>
-                                Copy SSH Command
-                              </Dropdown.Item>
-                            )}
-                            {srv.ip && (
-                              <Dropdown.Item
-                                id="open-ssh"
-                                icon={TerminalBrowser}
-                              >
-                                Open SSH Terminal
-                              </Dropdown.Item>
-                            )}
-                            <Dropdown.Separator />
-                            <Dropdown.Item
-                              id="snapshot"
-                              icon={Camera01}
-                              isDisabled={
-                                srv.status !== "created" &&
-                                srv.status !== "booted"
-                              }
-                            >
-                              Snapshot
-                            </Dropdown.Item>
-                            <Dropdown.Item
-                              id="reboot"
-                              icon={RefreshCw01}
-                              isDisabled={
-                                srv.status !== "created" &&
-                                srv.status !== "booted"
-                              }
-                            >
-                              Soft Reboot
-                            </Dropdown.Item>
-                            <Dropdown.Item
-                              id="power-toggle"
-                              icon={Power01}
-                              isDisabled={
-                                srv.status !== "created" &&
-                                srv.status !== "booted"
-                              }
-                            >
-                              {srv.observed?.state === "off" ||
-                              srv.observed?.state === "stopped"
-                                ? "Power On"
-                                : "Power Off"}
-                            </Dropdown.Item>
-                            <Dropdown.Item
-                              id="protect-toggle"
-                              icon={srv.protected ? LockUnlocked01 : Lock01}
-                            >
-                              {srv.protected
-                                ? "Disable Protection"
-                                : "Enable Protection"}
-                            </Dropdown.Item>
-                            <Dropdown.Separator />
-                            <Dropdown.Item
-                              id="delete"
-                              icon={Trash01}
-                              destructive
-                              isDisabled={srv.protected}
-                            >
-                              Delete Instance
-                            </Dropdown.Item>
+                            {rowItems(srv, false)}
                           </Dropdown.Menu>
                         </Dropdown.Popover>
                       </Dropdown.Root>
@@ -534,72 +605,7 @@ export function InstancesPage({
           <Dropdown.Item id="inspect" icon={Eye}>
             Inspect {rowMenu.data.name}
           </Dropdown.Item>
-          {rowMenu.data.ip && (
-            <Dropdown.Item id="copy-ip" icon={Copy01}>
-              Copy IPv4 ({rowMenu.data.ip})
-            </Dropdown.Item>
-          )}
-          {rowMenu.data.ip && (
-            <Dropdown.Item id="copy-ssh" icon={Copy01}>
-              Copy SSH Command
-            </Dropdown.Item>
-          )}
-          {rowMenu.data.ip && (
-            <Dropdown.Item id="open-ssh" icon={TerminalBrowser}>
-              Open SSH Terminal
-            </Dropdown.Item>
-          )}
-          <Dropdown.Separator />
-          <Dropdown.Item
-            id="snapshot"
-            icon={Camera01}
-            isDisabled={
-              rowMenu.data.status !== "created" &&
-              rowMenu.data.status !== "booted"
-            }
-          >
-            Snapshot
-          </Dropdown.Item>
-          <Dropdown.Item
-            id="reboot"
-            icon={RefreshCw01}
-            isDisabled={
-              rowMenu.data.status !== "created" &&
-              rowMenu.data.status !== "booted"
-            }
-          >
-            Soft Reboot
-          </Dropdown.Item>
-          <Dropdown.Item
-            id="power-toggle"
-            icon={Power01}
-            isDisabled={
-              rowMenu.data.status !== "created" &&
-              rowMenu.data.status !== "booted"
-            }
-          >
-            {rowMenu.data.observed?.state === "off" ||
-            rowMenu.data.observed?.state === "stopped"
-              ? "Power On"
-              : "Power Off"}
-          </Dropdown.Item>
-          <Dropdown.Item
-            id="protect-toggle"
-            icon={rowMenu.data.protected ? LockUnlocked01 : Lock01}
-          >
-            {rowMenu.data.protected
-              ? "Disable Protection"
-              : "Enable Protection"}
-          </Dropdown.Item>
-          <Dropdown.Separator />
-          <Dropdown.Item
-            id="delete"
-            icon={Trash01}
-            destructive
-            isDisabled={rowMenu.data.protected}
-          >
-            Delete Instance
-          </Dropdown.Item>
+          {rowItems(rowMenu.data, true)}
         </ContextMenuOverlay>
       )}
 
@@ -981,7 +987,7 @@ export function InstancesPage({
       {/* Instance Detail Slide-over */}
       <SlideOver
         open={selected !== null}
-        onClose={() => setSelected(null)}
+        onClose={() => setSelectedId(null)}
         title={selected?.name ?? "Instance"}
         description={
           selected
@@ -1007,6 +1013,7 @@ export function InstancesPage({
             </div>
 
             {selected.ip &&
+              selectedActions?.has("copy-ip") &&
               (() => {
                 const selectedIp = selected.ip;
                 return (
@@ -1085,87 +1092,84 @@ export function InstancesPage({
             </div>
 
             <div className="space-y-2 border-t border-border-secondary pt-4">
-              <div className="text-xs font-semibold text-text-secondary">
-                Lifecycle Controls
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    void powerServer({ id: selected.id, action: "on" })
-                  }
-                  iconLeading={<Power01 className="size-3.5" />}
-                >
-                  Power On
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    void powerServer({ id: selected.id, action: "off" })
-                  }
-                >
-                  Power Off
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    void powerServer({ id: selected.id, action: "reboot" })
-                  }
-                >
-                  Reboot
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    void snapshotServer({
-                      server: selected.id,
-                      name: `${selected.name}-snap-${Date.now().toString(36).slice(-4)}`,
-                    })
-                  }
-                  iconLeading={<Camera01 className="size-3.5" />}
-                >
-                  Snapshot
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={async () => {
-                    await setProtected({
-                      id: selected.id,
-                      protected: !selected.protected,
-                    });
-                    setSelected({
-                      ...selected,
-                      protected: !selected.protected,
-                    });
-                  }}
-                  iconLeading={
-                    selected.protected ? (
-                      <LockUnlocked01 className="size-3.5" />
-                    ) : (
-                      <Lock01 className="size-3.5" />
-                    )
-                  }
-                >
-                  {selected.protected ? "Unprotect" : "Protect"}
-                </Button>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={selected.protected}
-                  onClick={async () => {
-                    await deleteResource({ id: selected.id });
-                    setSelected(null);
-                  }}
-                  iconLeading={<Trash01 className="size-3.5" />}
-                >
-                  Destroy
-                </Button>
-              </div>
+              {isGone(selected.status) || !selectedActions ? (
+                <div className="text-sm text-text-tertiary">
+                  This server was destroyed.
+                </div>
+              ) : (
+                <>
+                  <div className="text-xs font-semibold text-text-secondary">
+                    Lifecycle Controls
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {selectedActions.has("power-on") && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void powerWithToast(selected, "on")}
+                        iconLeading={<Power01 className="size-3.5" />}
+                      >
+                        Power On
+                      </Button>
+                    )}
+                    {selectedActions.has("power-off") && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void powerWithToast(selected, "off")}
+                      >
+                        Power Off
+                      </Button>
+                    )}
+                    {selectedActions.has("reboot") && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void powerWithToast(selected, "reboot")}
+                      >
+                        Reboot
+                      </Button>
+                    )}
+                    {selectedActions.has("snapshot") && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void snapshotWithToast(selected)}
+                        iconLeading={<Camera01 className="size-3.5" />}
+                      >
+                        Snapshot
+                      </Button>
+                    )}
+                    {selectedActions.has("protect-toggle") && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void protectWithToast(selected)}
+                        iconLeading={
+                          selected.protected ? (
+                            <LockUnlocked01 className="size-3.5" />
+                          ) : (
+                            <Lock01 className="size-3.5" />
+                          )
+                        }
+                      >
+                        {selected.protected ? "Unprotect" : "Protect"}
+                      </Button>
+                    )}
+                    {selectedActions.has("delete") && (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        disabled={selected.protected}
+                        onClick={() => void destroyWithToast(selected)}
+                        iconLeading={<Trash01 className="size-3.5" />}
+                      >
+                        Destroy
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}

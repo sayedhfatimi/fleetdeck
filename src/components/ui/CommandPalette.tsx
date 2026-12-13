@@ -29,6 +29,7 @@ import {
 import type { NavSection } from "@/components/layout/AppShell";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { copyText } from "@/lib/clipboard";
+import { availableActions } from "@/lib/resourceActions";
 import { openSshTerminal } from "@/lib/tauri";
 
 type PaletteCommand = {
@@ -191,9 +192,7 @@ export function CommandPalette({
     ];
 
     for (const srv of serversPage?.page ?? []) {
-      if (srv.status === "deleted" || srv.status === "failed" || !srv.ip) {
-        continue;
-      }
+      if (!availableActions(srv).has("copy-ssh") || !srv.ip) continue;
       const ip = srv.ip;
       items.push({
         id: `ssh-copy-${srv.id}`,

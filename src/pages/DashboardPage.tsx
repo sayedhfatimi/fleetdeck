@@ -34,7 +34,9 @@ import {
   formatRelativeTime,
   parseFxRates,
 } from "@/lib/currency";
+import { runWithToast } from "@/lib/feedback";
 import { formatLocationName } from "@/lib/providerCatalog";
+import { availableActions } from "@/lib/resourceActions";
 import { openSshTerminal } from "@/lib/tauri";
 
 export function DashboardPage({
@@ -77,8 +79,25 @@ export function DashboardPage({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
 
+  const powerWithToast = (
+    srv: Pick<ResourceInfo, "id" | "name">,
+    action: "on" | "off" | "reboot",
+  ) => {
+    const verb = {
+      on: ["Powering on", "power on"],
+      off: ["Powering off", "power off"],
+      reboot: ["Rebooting", "reboot"],
+    }[action];
+    return runWithToast(() => powerServer({ id: srv.id, action }), {
+      success: `${verb[0]} ${srv.name}`,
+      error: `Couldn't ${verb[1]} ${srv.name}`,
+    });
+  };
+
   const handleRowMenuAction = (srv: ResourceInfo, key: string | number) => {
-    switch (String(key)) {
+    const action = String(key);
+    if (!availableActions(srv).has(action as never)) return;
+    switch (action) {
       case "copy-ip":
         if (srv.ip) void copyText(srv.ip, "IP address");
         break;
@@ -89,24 +108,98 @@ export function DashboardPage({
         if (srv.ip) void openSshTerminal(srv.ip);
         break;
       case "reboot":
-        void powerServer({ id: srv.id, action: "reboot" });
+        void powerWithToast(srv, "reboot");
         break;
-      case "power-toggle": {
-        const isOff =
-          srv.observed?.state === "off" || srv.observed?.state === "stopped";
-        void powerServer({
-          id: srv.id,
-          action: isOff ? "on" : "off",
-        });
+      case "power-on":
+        void powerWithToast(srv, "on");
         break;
-      }
+      case "power-off":
+        void powerWithToast(srv, "off");
+        break;
       case "protect-toggle":
-        void setProtected({ id: srv.id, protected: !srv.protected });
+        void runWithToast(
+          () => setProtected({ id: srv.id, protected: !srv.protected }),
+          {
+            success: srv.protected
+              ? `Protection off for ${srv.name}`
+              : `Protection on for ${srv.name}`,
+            error: srv.protected
+              ? `Couldn't turn protection off for ${srv.name}`
+              : `Couldn't turn protection on for ${srv.name}`,
+          },
+        );
         break;
       case "delete":
-        if (!srv.protected) void deleteResource({ id: srv.id });
+        if (!srv.protected)
+          void runWithToast(() => deleteResource({ id: srv.id }), {
+            success: `Destroying ${srv.name}`,
+            error: `Couldn't destroy ${srv.name}`,
+          });
         break;
     }
+  };
+
+  const dashboardItems = (srv: ResourceInfo) => {
+    const allowed = availableActions(srv);
+    const hasLifecycle =
+      allowed.has("reboot") ||
+      allowed.has("power-on") ||
+      allowed.has("power-off") ||
+      allowed.has("protect-toggle");
+    return (
+      <>
+        {allowed.has("copy-ip") && (
+          <Dropdown.Item id="copy-ip" icon={Copy01}>
+            Copy IPv4 ({srv.ip})
+          </Dropdown.Item>
+        )}
+        {allowed.has("copy-ssh") && (
+          <Dropdown.Item id="copy-ssh" icon={Copy01}>
+            Copy SSH Command
+          </Dropdown.Item>
+        )}
+        {allowed.has("open-ssh") && (
+          <Dropdown.Item id="open-ssh" icon={TerminalBrowser}>
+            Open SSH Terminal
+          </Dropdown.Item>
+        )}
+        {allowed.has("open-ssh") && hasLifecycle && <Dropdown.Separator />}
+        {allowed.has("reboot") && (
+          <Dropdown.Item id="reboot" icon={RefreshCw01}>
+            Soft Reboot
+          </Dropdown.Item>
+        )}
+        {allowed.has("power-on") && (
+          <Dropdown.Item id="power-on" icon={Power01}>
+            Power On
+          </Dropdown.Item>
+        )}
+        {allowed.has("power-off") && (
+          <Dropdown.Item id="power-off" icon={Power01}>
+            Power Off
+          </Dropdown.Item>
+        )}
+        {allowed.has("protect-toggle") && (
+          <Dropdown.Item
+            id="protect-toggle"
+            icon={srv.protected ? LockUnlocked01 : Lock01}
+          >
+            {srv.protected ? "Disable Protection" : "Enable Protection"}
+          </Dropdown.Item>
+        )}
+        {allowed.has("delete") && <Dropdown.Separator />}
+        {allowed.has("delete") && (
+          <Dropdown.Item
+            id="delete"
+            icon={Trash01}
+            destructive
+            isDisabled={srv.protected}
+          >
+            Delete Instance
+          </Dropdown.Item>
+        )}
+      </>
+    );
   };
 
   const settings = settingsBundle?.settings;
@@ -400,15 +493,15 @@ export function DashboardPage({
                           : "—"}
                       </td>
                       <td className="px-4 py-3.5 text-right">
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() =>
-                            void powerServer({ id: srv.id, action: "reboot" })
-                          }
-                        >
-                          Reboot
-                        </Button>
+                        {availableActions(srv).has("reboot") && (
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            onClick={() => void powerWithToast(srv, "reboot")}
+                          >
+                            Reboot
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -429,62 +522,7 @@ export function DashboardPage({
               if (rowMenu.data) handleRowMenuAction(rowMenu.data, key);
             }}
           >
-            {rowMenu.data.ip && (
-              <Dropdown.Item id="copy-ip" icon={Copy01}>
-                Copy IPv4 ({rowMenu.data.ip})
-              </Dropdown.Item>
-            )}
-            {rowMenu.data.ip && (
-              <Dropdown.Item id="copy-ssh" icon={Copy01}>
-                Copy SSH Command
-              </Dropdown.Item>
-            )}
-            {rowMenu.data.ip && (
-              <Dropdown.Item id="open-ssh" icon={TerminalBrowser}>
-                Open SSH Terminal
-              </Dropdown.Item>
-            )}
-            {rowMenu.data.ip && <Dropdown.Separator />}
-            <Dropdown.Item
-              id="reboot"
-              icon={RefreshCw01}
-              isDisabled={
-                rowMenu.data.status !== "created" &&
-                rowMenu.data.status !== "booted"
-              }
-            >
-              Soft Reboot
-            </Dropdown.Item>
-            <Dropdown.Item
-              id="power-toggle"
-              icon={Power01}
-              isDisabled={
-                rowMenu.data.status !== "created" &&
-                rowMenu.data.status !== "booted"
-              }
-            >
-              {rowMenu.data.observed?.state === "off" ||
-              rowMenu.data.observed?.state === "stopped"
-                ? "Power On"
-                : "Power Off"}
-            </Dropdown.Item>
-            <Dropdown.Item
-              id="protect-toggle"
-              icon={rowMenu.data.protected ? LockUnlocked01 : Lock01}
-            >
-              {rowMenu.data.protected
-                ? "Disable Protection"
-                : "Enable Protection"}
-            </Dropdown.Item>
-            <Dropdown.Separator />
-            <Dropdown.Item
-              id="delete"
-              icon={Trash01}
-              destructive
-              isDisabled={rowMenu.data.protected}
-            >
-              Delete Instance
-            </Dropdown.Item>
+            {dashboardItems(rowMenu.data)}
           </ContextMenuOverlay>
         )}
 
