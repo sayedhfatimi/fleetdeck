@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-13
 
 Fixes from testing v0.1.0 on Linux: one copy of the app at a time, working copy and paste, feedback for every action, and server states that match what the cloud says.
 
