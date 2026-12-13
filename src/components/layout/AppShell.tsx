@@ -31,6 +31,7 @@ import { Badge } from "@/components/ui/Badge";
 import { BrandLockup } from "@/components/ui/BrandLockup";
 import { Button } from "@/components/ui/Button";
 import type { ThemeMode } from "@/hooks/useTheme";
+import { copyText, readText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatRelativeTime } from "@/lib/currency";
 import type { UpdateStatus } from "@/lib/tauri";
@@ -143,14 +144,15 @@ export function AppShell({
     switch (String(key)) {
       case "copy": {
         if (ctx?.selectedText) {
-          void navigator.clipboard?.writeText(ctx.selectedText);
+          void copyText(ctx.selectedText, "text");
         }
         break;
       }
       case "paste": {
         const el = ctx?.editableEl;
-        if (el && navigator.clipboard?.readText) {
-          void navigator.clipboard.readText().then((clip) => {
+        if (el) {
+          void readText().then((clip) => {
+            if (clip === null) return;
             const start = el.selectionStart ?? el.value.length;
             const end = el.selectionEnd ?? el.value.length;
             const nextVal = `${el.value.slice(0, start)}${clip}${el.value.slice(end)}`;

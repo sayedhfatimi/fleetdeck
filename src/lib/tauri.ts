@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { copyText } from "@/lib/clipboard";
 
 export type BackendConfig = {
   convexUrl: string;
@@ -121,7 +122,7 @@ export async function openSshTerminal(
   user = "root",
 ): Promise<void> {
   if (!isTauriRuntime()) {
-    await navigator.clipboard?.writeText(`ssh ${user}@${host}`);
+    await copyText(`ssh ${user}@${host}`, "SSH command");
     return;
   }
   await invoke("open_ssh_terminal", { host, user });

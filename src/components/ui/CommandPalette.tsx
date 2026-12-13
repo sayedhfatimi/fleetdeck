@@ -28,6 +28,7 @@ import {
 } from "react-aria-components";
 import type { NavSection } from "@/components/layout/AppShell";
 import type { ThemeMode } from "@/hooks/useTheme";
+import { copyText } from "@/lib/clipboard";
 import { openSshTerminal } from "@/lib/tauri";
 
 type PaletteCommand = {
@@ -200,7 +201,7 @@ export function CommandPalette({
         group: "Instances",
         hint: ip,
         icon: <Copy01 className="size-4" />,
-        run: () => void navigator.clipboard?.writeText(`ssh root@${ip}`),
+        run: () => void copyText(`ssh root@${ip}`, "SSH command"),
       });
       items.push({
         id: `ssh-term-${srv.id}`,

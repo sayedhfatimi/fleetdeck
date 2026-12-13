@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, MetricCard } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { copyText } from "@/lib/clipboard";
 import {
   formatMultiCurrencyTotals,
   formatRelativeTime,
@@ -79,7 +80,7 @@ export function DashboardPage({
   const handleRowMenuAction = (srv: ResourceInfo, key: string | number) => {
     switch (String(key)) {
       case "copy-ip":
-        if (srv.ip) void navigator.clipboard?.writeText(srv.ip);
+        if (srv.ip) void copyText(srv.ip, "IP address");
         break;
       case "copy-ssh":
         if (srv.ip) void handleCopySsh(srv.id, srv.ip);
@@ -148,7 +149,7 @@ export function DashboardPage({
   ).length;
 
   const handleCopySsh = async (id: string, ip: string) => {
-    await navigator.clipboard?.writeText(`ssh root@${ip}`);
+    if (!(await copyText(`ssh root@${ip}`, "SSH command"))) return;
     setCopiedId(id);
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
   };

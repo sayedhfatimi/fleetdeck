@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/Controls";
 import { EmptyState, SlideOver } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { copyText } from "@/lib/clipboard";
 import { formatMoney, formatRelativeTime } from "@/lib/currency";
 import {
   BASE_OS_IMAGES,
@@ -104,10 +105,10 @@ export function InstancesPage({
         setSshReachable(null);
         break;
       case "copy-ip":
-        if (srv.ip) void navigator.clipboard?.writeText(srv.ip);
+        if (srv.ip) void copyText(srv.ip, "IP address");
         break;
       case "copy-ssh":
-        if (srv.ip) void navigator.clipboard?.writeText(`ssh root@${srv.ip}`);
+        if (srv.ip) void copyText(`ssh root@${srv.ip}`, "SSH command");
         break;
       case "open-ssh":
         if (srv.ip) void openSshTerminal(srv.ip);
@@ -1033,8 +1034,9 @@ export function InstancesPage({
                           variant="secondary"
                           size="xs"
                           onClick={() =>
-                            void navigator.clipboard?.writeText(
+                            void copyText(
                               `ssh root@${selectedIp}`,
+                              "SSH command",
                             )
                           }
                           iconLeading={<Copy01 className="size-3.5" />}
