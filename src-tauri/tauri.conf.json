@@ -1,0 +1,53 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FleetDeck",
+  "version": "0.1.0",
+  "identifier": "dev.fleetdeck.app",
+  "build": {
+    "beforeDevCommand": "bun run build:convex-bundle && bun run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "bun run build:convex-bundle && bun run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "FleetDeck",
+        "width": 1320,
+        "height": 840,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "backgroundColor": "#161D19"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": "all",
+    "externalBin": ["binaries/convex-local-backend"],
+    "resources": ["resources/convex-push.json"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM4NTZBRTU5RENEREM0NzkKUldSNXhOM2NXYTVXeUdjQWtWWVJrZFZON0xWVTUwdnVpRk91UEQyVk5PTVJpaDFFK2MxM1VFWTEK",
+      "endpoints": [
+        "https://github.com/sayedhfatimi/fleetdeck/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

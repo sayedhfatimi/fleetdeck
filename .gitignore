@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.bun/
+
+# Frontend & Convex build outputs
+dist/
+dist-ssr/
+*.tsbuildinfo
+.convex/
+
+# Tauri & Rust build outputs
+src-tauri/target/
+src-tauri/gen/
+# Sidecar binaries are downloaded/staged by build scripts & CI (too large for git)
+src-tauri/binaries/convex-local-backend*
+!src-tauri/binaries/.gitkeep
+src-tauri/resources/convex-push.json
+
+# Environment & local state
+.env
+.env.local
+.env.*.local
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+convex_local_storage/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/*
+!.vscode/extensions.json

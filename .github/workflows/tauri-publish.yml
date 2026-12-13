@@ -1,0 +1,170 @@
+name: Rebuild Tauri Bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag (for example: v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tauri-rebuild-${{ inputs.tag }}
+  cancel-in-progress: false
+
+env:
+  CONVEX_BACKEND_RELEASE: precompiled-2026-11-30-e48d3c8
+
+jobs:
+  publish-tauri:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target aarch64-apple-darwin --bundles dmg
+            triple: aarch64-apple-darwin
+            host_triple: aarch64-apple-darwin
+            asset_os: macos
+            asset_arch: arm64
+            asset_kind: installer
+            upload_updater: true
+          - platform: macos-latest
+            args: --target x86_64-apple-darwin --bundles dmg
+            triple: x86_64-apple-darwin
+            host_triple: aarch64-apple-darwin
+            asset_os: macos
+            asset_arch: x64
+            asset_kind: installer
+            upload_updater: true
+          - platform: ubuntu-22.04
+            args: --bundles deb,rpm
+            triple: x86_64-unknown-linux-gnu
+            host_triple: x86_64-unknown-linux-gnu
+            asset_os: linux
+            asset_arch: x64
+            asset_kind: installer
+            upload_updater: false
+          - platform: ubuntu-22.04
+            args: --bundles appimage
+            triple: x86_64-unknown-linux-gnu
+            host_triple: x86_64-unknown-linux-gnu
+            asset_os: linux
+            asset_arch: x64
+            asset_kind: standalone
+            upload_updater: true
+          - platform: windows-latest
+            args: --bundles nsis
+            triple: x86_64-pc-windows-msvc
+            host_triple: x86_64-pc-windows-msvc
+            asset_os: windows
+            asset_arch: x64
+            asset_kind: installer
+            upload_updater: true
+          - platform: windows-latest
+            args: --bundles msi
+            triple: x86_64-pc-windows-msvc
+            host_triple: x86_64-pc-windows-msvc
+            asset_os: windows
+            asset_arch: x64
+            asset_kind: installer
+            upload_updater: false
+
+    runs-on: ${{ matrix.platform }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add macOS targets
+        if: matrix.platform == 'macos-latest'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libdbus-1-dev libsecret-1-dev patchelf
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Stage convex-local-backend sidecar for ${{ matrix.triple }}
+        shell: bash
+        run: |
+          mkdir -p src-tauri/binaries
+          stage_one() {
+            local triple="$1"
+            local tmpdir="tmp-sidecar-${triple}"
+            mkdir -p "${tmpdir}"
+            curl -fsSL "https://github.com/get-convex/convex-backend/releases/download/${CONVEX_BACKEND_RELEASE}/convex-local-backend-${triple}.zip" -o "${tmpdir}/backend.zip"
+            unzip -o "${tmpdir}/backend.zip" -d "${tmpdir}"
+            if [[ "${triple}" == *windows* ]]; then
+              mv "${tmpdir}/convex-local-backend.exe" "src-tauri/binaries/convex-local-backend-${triple}.exe"
+            else
+              mv "${tmpdir}/convex-local-backend" "src-tauri/binaries/convex-local-backend-${triple}"
+              chmod +x "src-tauri/binaries/convex-local-backend-${triple}"
+            fi
+            rm -rf "${tmpdir}"
+          }
+          stage_one "${{ matrix.triple }}"
+          if [[ "${{ matrix.host_triple }}" != "${{ matrix.triple }}" ]]; then
+            stage_one "${{ matrix.host_triple }}"
+          fi
+
+      - name: Sync app version from release tag
+        run: node ./scripts/release/sync-version.mjs --version "${{ inputs.tag }}"
+
+      - name: Build bundled Convex deployment
+        env:
+          TAURI_ENV_TARGET_TRIPLE: ${{ matrix.triple }}
+        run: bun run build:convex-bundle
+
+      - name: Resolve release id
+        id: release_meta
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+          script: |
+            const tag = '${{ inputs.tag }}';
+            const { data } = await github.rest.repos.getReleaseByTag({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              tag,
+            });
+            core.setOutput('release_id', String(data.id));
+
+      - name: Build and upload bundles
+        uses: tauri-apps/tauri-action@v0.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ inputs.tag }}
+          releaseId: ${{ steps.release_meta.outputs.release_id }}
+          args: ${{ matrix.args }}
+          assetNamePattern: "fleetdeck_[version]_${{ matrix.asset_os }}_${{ matrix.asset_arch }}_${{ matrix.asset_kind }}[ext]"
+          includeUpdaterJson: ${{ matrix.upload_updater }}

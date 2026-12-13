@@ -1,0 +1,532 @@
+import { api } from "@convex/_generated/api";
+import type { ResourceInfo } from "@sayedhfatimi/convex-fleet";
+import {
+  Activity,
+  AlertTriangle,
+  Copy01,
+  CurrencyDollarCircle,
+  Lock01,
+  LockUnlocked01,
+  Plus,
+  Power01,
+  RefreshCw01,
+  Server04,
+  Shield01,
+  TerminalBrowser,
+  Trash01,
+} from "@untitledui/icons";
+import { useMutation, useQuery } from "convex/react";
+import { useMemo, useState } from "react";
+import {
+  ContextMenuOverlay,
+  Dropdown,
+  useContextMenu,
+} from "@/components/base/dropdown/context-menu";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Card, CardHeader, MetricCard } from "@/components/ui/Card";
+import { EmptyState } from "@/components/ui/Overlay";
+import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import {
+  formatMultiCurrencyTotals,
+  formatRelativeTime,
+  parseFxRates,
+} from "@/lib/currency";
+import { formatLocationName } from "@/lib/providerCatalog";
+import { openSshTerminal } from "@/lib/tauri";
+
+export function DashboardPage({
+  onNavigate,
+  onOpenLaunch,
+  onReconcile,
+  reconciling,
+}: {
+  onNavigate: (
+    section: "instances" | "settings" | "activity" | "usage",
+  ) => void;
+  onOpenLaunch: () => void;
+  onReconcile: () => void;
+  reconciling: boolean;
+}) {
+  const settingsBundle = useQuery(api.settings.getDeckSettings);
+  const burnRate = useQuery(api.usage.getLiveBurnRate);
+  const serversPage = useQuery(api.servers.listResources, {
+    kind: "server",
+    numItems: 50,
+  });
+  const events = useQuery(api.reconciliation.listEvents, { limit: 10 });
+  const accountsStatus = useQuery(api.infrastructure.listAccountsStatus);
+
+  const now = useMemo(() => Date.now(), []);
+  const monthStart = useMemo(() => {
+    const d = new Date(now);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  }, [now]);
+
+  const mtdUsage = useQuery(api.usage.getReactiveUsage, {
+    from: monthStart,
+    to: now,
+  });
+
+  const powerServer = useMutation(api.servers.powerServer);
+  const setProtected = useMutation(api.servers.setProtected);
+  const deleteResource = useMutation(api.servers.deleteResource);
+  const updateDeckSettings = useMutation(api.settings.updateDeckSettings);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const rowMenu = useContextMenu<ResourceInfo>();
+
+  const handleRowMenuAction = (srv: ResourceInfo, key: string | number) => {
+    switch (String(key)) {
+      case "copy-ip":
+        if (srv.ip) void navigator.clipboard?.writeText(srv.ip);
+        break;
+      case "copy-ssh":
+        if (srv.ip) void handleCopySsh(srv.id, srv.ip);
+        break;
+      case "open-ssh":
+        if (srv.ip) void openSshTerminal(srv.ip);
+        break;
+      case "reboot":
+        void powerServer({ id: srv.id, action: "reboot" });
+        break;
+      case "power-toggle": {
+        const isOff =
+          srv.observed?.state === "off" || srv.observed?.state === "stopped";
+        void powerServer({
+          id: srv.id,
+          action: isOff ? "on" : "off",
+        });
+        break;
+      }
+      case "protect-toggle":
+        void setProtected({ id: srv.id, protected: !srv.protected });
+        break;
+      case "delete":
+        if (!srv.protected) void deleteResource({ id: srv.id });
+        break;
+    }
+  };
+
+  const settings = settingsBundle?.settings;
+  const fxRates = useMemo(
+    () => parseFxRates(settings?.fxRatesJson),
+    [settings?.fxRatesJson],
+  );
+  const currencyOpts = {
+    preferredCurrency: settings?.preferredCurrency ?? "USD",
+    showConvertedTotals: settings?.showConvertedTotals ?? false,
+    fxRates,
+  };
+
+  const burnFormatted = formatMultiCurrencyTotals(
+    burnRate?.hourlyByCurrency ?? {},
+    { ...currencyOpts, suffix: "/hr", decimals: 4 },
+  );
+
+  const mtdByCurrency = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const line of mtdUsage?.report.lines ?? []) {
+      if (line.currency && line.cost) {
+        map[line.currency] =
+          (map[line.currency] ?? 0) + Number.parseFloat(line.cost);
+      }
+    }
+    return map;
+  }, [mtdUsage]);
+
+  const mtdFormatted = formatMultiCurrencyTotals(mtdByCurrency, {
+    ...currencyOpts,
+    decimals: 2,
+  });
+
+  const activeServers = (serversPage?.page ?? []).filter(
+    (s) => s.status !== "deleted" && s.status !== "failed",
+  );
+  const configuredCount = (accountsStatus ?? []).filter(
+    (a) => a.status === "configured",
+  ).length;
+
+  const handleCopySsh = async (id: string, ip: string) => {
+    await navigator.clipboard?.writeText(`ssh root@${ip}`);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
+            Fleet Overview
+          </h1>
+          <p className="mt-1 text-sm text-text-tertiary">
+            Live multi-cloud compute register, burn rate, and reconciliation
+            status.
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <Button
+            variant="secondary"
+            onClick={onReconcile}
+            disabled={reconciling}
+            iconLeading={
+              <RefreshCw01
+                className={`size-4 ${reconciling ? "animate-spin" : ""}`}
+              />
+            }
+          >
+            Reconcile Now
+          </Button>
+          <Button
+            variant="primary"
+            onClick={onOpenLaunch}
+            iconLeading={<Plus className="size-4" />}
+          >
+            Launch Instance
+          </Button>
+        </div>
+      </div>
+
+      {/* Onboarding prompt if no cloud accounts configured yet */}
+      {configuredCount === 0 && !settings?.sandboxMode && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-brand/50 bg-bg-brand-primary px-5 py-4">
+          <div className="flex items-start gap-3">
+            <Shield01 className="mt-0.5 size-5 shrink-0 text-text-brand-primary" />
+            <div>
+              <div className="text-sm font-semibold text-text-primary">
+                Connect your first cloud provider (stored in your OS Keyring)
+              </div>
+              <p className="mt-0.5 text-xs text-text-secondary">
+                Add a Hetzner, AWS, GCP, Vultr, Linode, or DigitalOcean API key
+                in Settings—or try Sandbox Mode locally (exit anytime from the
+                top bar).
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void updateDeckSettings({ sandboxMode: true })}
+            >
+              Try Sandbox Mode
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onNavigate("settings")}
+            >
+              Open Settings
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Drift alert banner */}
+      {(burnRate?.missingCount ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-500/40 bg-bg-warning-primary px-5 py-3.5">
+          <div className="flex items-center gap-2.5 text-sm text-text-warning-primary">
+            <AlertTriangle className="size-4.5 shrink-0" />
+            <span>
+              <strong>{burnRate?.missingCount}</strong> tracked resource(s) were
+              reported missing by the cloud provider during reconciliation.
+            </span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onNavigate("activity")}
+          >
+            Review Drift
+          </Button>
+        </div>
+      )}
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MetricCard
+          label="Active Instances"
+          value={String(burnRate?.runningServers ?? 0)}
+          sublabel={`${burnRate?.activeReservedIps ?? 0} reserved IP(s) · ${configuredCount}/6 providers`}
+          icon={<Server04 className="size-4" />}
+        />
+        <MetricCard
+          label="Live Burn Rate"
+          value={burnFormatted.native}
+          sublabel={
+            burnFormatted.converted ??
+            (burnRate?.unpricedCount
+              ? `${burnRate.unpricedCount} unpriced resource(s)`
+              : "Creation-time catalog pricing")
+          }
+          icon={<CurrencyDollarCircle className="size-4" />}
+        />
+        <MetricCard
+          label="Est. Month-to-Date"
+          value={mtdFormatted.native}
+          sublabel={
+            mtdFormatted.converted ??
+            `${mtdUsage?.report.lines.length ?? 0} billing line(s) this month`
+          }
+          icon={<Activity className="size-4" />}
+          action={
+            <Button
+              variant="tertiary"
+              size="xs"
+              onClick={() => onNavigate("usage")}
+            >
+              Details
+            </Button>
+          }
+        />
+        <MetricCard
+          label="Last Reconciled"
+          value={formatRelativeTime(settings?.lastReconciledAt)}
+          sublabel={`Fleet ${settings?.fleetId ?? "…"} · ${settings?.sweepDryRun ? "Dry-run" : "Auto-prune"}`}
+          icon={<RefreshCw01 className="size-4" />}
+        />
+      </div>
+
+      {/* Main Split: Running Instances Table + Recent onEvent Activity */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader
+            title="Running Instances"
+            description="Live register rows synced through convex-fleet."
+            actions={
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onNavigate("instances")}
+              >
+                View All
+              </Button>
+            }
+          />
+          {activeServers.length === 0 ? (
+            <div className="p-5">
+              <EmptyState
+                icon={<Server04 className="size-5" />}
+                title="No active instances yet"
+                description="Provision a server across Hetzner, AWS, GCP, Vultr, Linode, or DigitalOcean—or adopt existing cloud instances into FleetDeck."
+                action={
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={onOpenLaunch}
+                    iconLeading={<Plus className="size-4" />}
+                  >
+                    Launch Instance
+                  </Button>
+                }
+              />
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-border-secondary bg-bg-secondary text-xs font-medium text-text-tertiary">
+                  <tr>
+                    <th className="px-5 py-3">Instance</th>
+                    <th className="px-4 py-3">Provider</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">IP Address</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-secondary">
+                  {activeServers.slice(0, 8).map((srv) => (
+                    <tr
+                      key={srv.id}
+                      {...rowMenu.getTriggerProps(srv)}
+                      className="hover:bg-bg-secondary/60 transition-colors"
+                    >
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-text-primary">
+                            {srv.name}
+                          </span>
+                          {srv.protected && (
+                            <Badge tone="neutral">Protected</Badge>
+                          )}
+                          {srv.adopted && <Badge tone="brand">Adopted</Badge>}
+                        </div>
+                        <div className="mt-0.5 text-xs text-text-tertiary">
+                          {formatLocationName(srv.provider, srv.location)}
+                          {srv.tenant ? ` · ${srv.tenant}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <ProviderBadge provider={srv.provider} />
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <StatusBadge status={srv.status} />
+                      </td>
+                      <td className="px-4 py-3.5 font-mono text-xs text-text-secondary tabular-nums">
+                        {srv.ip
+                          ? (() => {
+                              const ip = srv.ip;
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="select-text">{ip}</span>
+                                  <Tooltip title="Copy SSH command">
+                                    <TooltipTrigger
+                                      onPress={() =>
+                                        void handleCopySsh(srv.id, ip)
+                                      }
+                                      className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
+                                    >
+                                      <Copy01 className="size-3.5" />
+                                    </TooltipTrigger>
+                                  </Tooltip>
+                                  <Tooltip title="Open SSH in terminal">
+                                    <TooltipTrigger
+                                      onPress={() => void openSshTerminal(ip)}
+                                      className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
+                                    >
+                                      <TerminalBrowser className="size-3.5" />
+                                    </TooltipTrigger>
+                                  </Tooltip>
+                                  {copiedId === srv.id && (
+                                    <span className="text-[11px] text-text-success-primary">
+                                      Copied
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()
+                          : "—"}
+                      </td>
+                      <td className="px-4 py-3.5 text-right">
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          onClick={() =>
+                            void powerServer({ id: srv.id, action: "reboot" })
+                          }
+                        >
+                          Reboot
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        {rowMenu.data && (
+          <ContextMenuOverlay
+            isOpen={rowMenu.isOpen}
+            onOpenChange={rowMenu.setOpen}
+            point={rowMenu.point}
+            anchorRef={rowMenu.anchorRef}
+            ariaLabel={`Context menu for ${rowMenu.data.name}`}
+            onAction={(key) => {
+              if (rowMenu.data) handleRowMenuAction(rowMenu.data, key);
+            }}
+          >
+            {rowMenu.data.ip && (
+              <Dropdown.Item id="copy-ip" icon={Copy01}>
+                Copy IPv4 ({rowMenu.data.ip})
+              </Dropdown.Item>
+            )}
+            {rowMenu.data.ip && (
+              <Dropdown.Item id="copy-ssh" icon={Copy01}>
+                Copy SSH Command
+              </Dropdown.Item>
+            )}
+            {rowMenu.data.ip && (
+              <Dropdown.Item id="open-ssh" icon={TerminalBrowser}>
+                Open SSH Terminal
+              </Dropdown.Item>
+            )}
+            {rowMenu.data.ip && <Dropdown.Separator />}
+            <Dropdown.Item
+              id="reboot"
+              icon={RefreshCw01}
+              isDisabled={
+                rowMenu.data.status !== "created" &&
+                rowMenu.data.status !== "booted"
+              }
+            >
+              Soft Reboot
+            </Dropdown.Item>
+            <Dropdown.Item
+              id="power-toggle"
+              icon={Power01}
+              isDisabled={
+                rowMenu.data.status !== "created" &&
+                rowMenu.data.status !== "booted"
+              }
+            >
+              {rowMenu.data.observed?.state === "off" ||
+              rowMenu.data.observed?.state === "stopped"
+                ? "Power On"
+                : "Power Off"}
+            </Dropdown.Item>
+            <Dropdown.Item
+              id="protect-toggle"
+              icon={rowMenu.data.protected ? LockUnlocked01 : Lock01}
+            >
+              {rowMenu.data.protected
+                ? "Disable Protection"
+                : "Enable Protection"}
+            </Dropdown.Item>
+            <Dropdown.Separator />
+            <Dropdown.Item
+              id="delete"
+              icon={Trash01}
+              destructive
+              isDisabled={rowMenu.data.protected}
+            >
+              Delete Instance
+            </Dropdown.Item>
+          </ContextMenuOverlay>
+        )}
+
+        {/* Live onEvent Stream */}
+        <Card>
+          <CardHeader
+            title="Live Fleet Activity"
+            description="Real-time onEvent lifecycle feed."
+            actions={
+              <Button
+                variant="tertiary"
+                size="xs"
+                onClick={() => onNavigate("activity")}
+              >
+                All
+              </Button>
+            }
+          />
+          <div className="divide-y divide-border-secondary">
+            {(events ?? []).length === 0 ? (
+              <p className="px-5 py-8 text-center text-xs text-text-tertiary">
+                No lifecycle events recorded yet. Events stream here
+                automatically as convex-fleet provisions, syncs, and reconciles
+                resources.
+              </p>
+            ) : (
+              (events ?? []).map((ev) => (
+                <div key={ev._id} className="px-5 py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge tone="neutral">{ev.kind}</Badge>
+                    <span className="text-[11px] text-text-quaternary">
+                      {formatRelativeTime(ev.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs text-text-secondary line-clamp-2">
+                    {ev.summary}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
