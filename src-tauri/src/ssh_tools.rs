@@ -75,23 +75,39 @@ fn linux_terminal_argv(prefix: &[&str], target: &str) -> Vec<String> {
         .collect()
 }
 
-/// Names of environment variables an AppImage injected (so a child terminal
-/// does not load the image's libraries). Empty when not running in an AppImage.
+/// Environment changes that stop an AppImage's variables leaking into a child
+/// terminal: `None` removes the variable, `Some(v)` sets it to `v`. Colon lists
+/// (PATH, LD_LIBRARY_PATH, ...) lose only their AppImage entries. Empty when
+/// not running in an AppImage.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn appimage_env_to_remove(vars: &[(String, String)]) -> Vec<String> {
+fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)> {
     let Some((_, appdir)) = vars.iter().find(|(k, v)| k == "APPDIR" && !v.is_empty()) else {
         return Vec::new();
     };
-    let mut names: Vec<String> = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
+    let mut fixes: Vec<(String, Option<String>)> = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
         .iter()
-        .map(|s| (*s).to_string())
+        .map(|s| ((*s).to_string(), None))
         .collect();
     for (k, v) in vars {
-        if v.contains(appdir.as_str()) && !names.contains(k) {
-            names.push(k.clone());
+        if !v.contains(appdir.as_str()) || fixes.iter().any(|(n, _)| n == k) {
+            continue;
         }
+        let fixed = if v.contains(':') {
+            let kept: Vec<&str> = v
+                .split(':')
+                .filter(|e| !e.is_empty() && !e.starts_with(appdir.as_str()))
+                .collect();
+            if kept.is_empty() {
+                None
+            } else {
+                Some(kept.join(":"))
+            }
+        } else {
+            None
+        };
+        fixes.push((k.clone(), fixed));
     }
-    names
+    fixes
 }
 
 /// Opens the OS default terminal running `ssh <user>@<host>`.
@@ -142,12 +158,15 @@ pub fn open_ssh_terminal(host: &str, user: &str) -> Result<(), String> {
             ("xterm", &["-e"]),
         ];
         let env: Vec<(String, String)> = std::env::vars().collect();
-        let removals = appimage_env_to_remove(&env);
+        let fixes = appimage_env_fixes(&env);
         for (bin, prefix) in terminals {
             let mut cmd = Command::new(bin);
             cmd.args(linux_terminal_argv(prefix, &target));
-            for name in &removals {
-                cmd.env_remove(name);
+            for (name, value) in &fixes {
+                match value {
+                    Some(v) => cmd.env(name, v),
+                    None => cmd.env_remove(name),
+                };
             }
             if cmd.spawn().is_ok() {
                 return Ok(());
@@ -176,28 +195,65 @@ mod tests {
         );
     }
 
+    fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    fn fix_for<'a>(
+        fixes: &'a [(String, Option<String>)],
+        name: &str,
+    ) -> Option<&'a Option<String>> {
+        fixes.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+
     #[test]
-    fn no_appimage_no_removals() {
-        let vars = vec![
-            ("HOME".to_string(), "/home/u".to_string()),
-            ("PATH".to_string(), "/usr/bin".to_string()),
-        ];
-        assert!(appimage_env_to_remove(&vars).is_empty());
+    fn no_appimage_no_changes() {
+        let vars = env(&[("HOME", "/home/u"), ("PATH", "/usr/bin")]);
+        assert!(appimage_env_fixes(&vars).is_empty());
     }
 
     #[test]
     fn appimage_vars_removed() {
-        let vars = vec![
-            ("APPDIR".to_string(), "/tmp/.mount_x".to_string()),
-            (
-                "LD_LIBRARY_PATH".to_string(),
-                "/tmp/.mount_x/usr/lib:/usr/lib".to_string(),
-            ),
-            ("HOME".to_string(), "/home/u".to_string()),
-        ];
-        let removed = appimage_env_to_remove(&vars);
-        assert!(removed.contains(&"APPDIR".to_string()));
-        assert!(removed.contains(&"LD_LIBRARY_PATH".to_string()));
-        assert!(!removed.contains(&"HOME".to_string()));
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_x"),
+            ("APPIMAGE", "/home/u/x.AppImage"),
+            ("HOME", "/home/u"),
+        ]);
+        let fixes = appimage_env_fixes(&vars);
+        assert_eq!(fix_for(&fixes, "APPDIR"), Some(&None));
+        assert_eq!(fix_for(&fixes, "APPIMAGE"), Some(&None));
+        assert_eq!(fix_for(&fixes, "HOME"), None);
+    }
+
+    #[test]
+    fn path_keeps_user_entries() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_x"),
+            ("PATH", "/tmp/.mount_x/usr/bin:/usr/local/bin:/usr/bin"),
+        ]);
+        let fixes = appimage_env_fixes(&vars);
+        assert_eq!(
+            fix_for(&fixes, "PATH"),
+            Some(&Some("/usr/local/bin:/usr/bin".to_string()))
+        );
+    }
+
+    #[test]
+    fn list_with_only_appimage_entries_is_removed() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_x"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_x/usr/lib:/tmp/.mount_x/lib"),
+        ]);
+        let fixes = appimage_env_fixes(&vars);
+        assert_eq!(fix_for(&fixes, "LD_LIBRARY_PATH"), Some(&None));
+    }
+
+    #[test]
+    fn empty_appdir_means_no_changes() {
+        let vars = env(&[("APPDIR", ""), ("PATH", "/usr/bin")]);
+        assert!(appimage_env_fixes(&vars).is_empty());
     }
 }
