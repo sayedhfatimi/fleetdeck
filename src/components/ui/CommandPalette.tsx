@@ -29,6 +29,7 @@ import {
 import type { NavSection } from "@/components/layout/AppShell";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { copyText } from "@/lib/clipboard";
+import { runWithToast } from "@/lib/feedback";
 import { availableActions } from "@/lib/resourceActions";
 import { openSshTerminal } from "@/lib/tauri";
 
@@ -208,7 +209,10 @@ export function CommandPalette({
         group: "Instances",
         hint: ip,
         icon: <TerminalBrowser className="size-4" />,
-        run: () => void openSshTerminal(ip),
+        run: () =>
+          void runWithToast(() => openSshTerminal(ip), {
+            error: `Couldn't open a terminal for ${srv.name}`,
+          }),
       });
     }
 

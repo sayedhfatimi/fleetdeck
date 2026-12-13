@@ -105,6 +105,11 @@ export function InstancesPage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
 
+  const openSsh = (name: string, ip: string) =>
+    runWithToast(() => openSshTerminal(ip), {
+      error: `Couldn't open a terminal for ${name}`,
+    });
+
   const powerWithToast = (
     srv: Pick<ResourceInfo, "id" | "name">,
     action: "on" | "off" | "reboot",
@@ -171,7 +176,7 @@ export function InstancesPage({
         if (srv.ip) void copyText(`ssh root@${srv.ip}`, "SSH command");
         break;
       case "open-ssh":
-        if (srv.ip) void openSshTerminal(srv.ip);
+        if (srv.ip) void openSsh(srv.name, srv.ip);
         break;
       case "snapshot":
         void snapshotWithToast(srv);
@@ -1053,7 +1058,9 @@ export function InstancesPage({
                         <Button
                           variant="primary"
                           size="xs"
-                          onClick={() => void openSshTerminal(selectedIp)}
+                          onClick={() =>
+                            void openSsh(selected.name, selectedIp)
+                          }
                           iconLeading={<TerminalBrowser className="size-3.5" />}
                         >
                           SSH
@@ -1094,7 +1101,9 @@ export function InstancesPage({
             <div className="space-y-2 border-t border-border-secondary pt-4">
               {isGone(selected.status) || !selectedActions ? (
                 <div className="text-sm text-text-tertiary">
-                  This server was destroyed.
+                  {selected.status === "deleting"
+                    ? "This server is being destroyed."
+                    : "This server was destroyed."}
                 </div>
               ) : (
                 <>
