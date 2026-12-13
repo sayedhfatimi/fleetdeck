@@ -167,6 +167,10 @@ pub fn run() {
     let sidecar_for_exit = sidecar_holder.clone();
 
     let app = tauri::Builder::default()
+        // First, so a second process exits before setup starts the Convex sidecar.
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            tray::show_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
