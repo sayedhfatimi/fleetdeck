@@ -23,11 +23,14 @@ export type LocalSshKey = {
   comment: string | null;
 };
 
+export type UpdateMode = "selfUpdate" | "packageManager" | "unavailable";
+
 export type UpdateStatus = {
   currentVersion: string;
   availableVersion: string | null;
   notes: string | null;
   readyToInstall: boolean;
+  mode: UpdateMode;
 };
 
 export type ProviderCredentialPayload =
@@ -140,6 +143,7 @@ export async function checkForUpdate(): Promise<UpdateStatus> {
       availableVersion: null,
       notes: null,
       readyToInstall: false,
+      mode: "unavailable",
     };
   }
   return await invoke<UpdateStatus>("check_for_update");

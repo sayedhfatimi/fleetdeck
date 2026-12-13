@@ -35,6 +35,7 @@ import { copyText, readText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { formatRelativeTime } from "@/lib/currency";
 import type { UpdateStatus } from "@/lib/tauri";
+import { updateNotice } from "@/lib/updates";
 
 export type NavSection =
   | "dashboard"
@@ -335,18 +336,14 @@ export function AppShell({
 
       {/* Main Content Scroll Area with persistent Update & Sandbox bars + smooth page transition */}
       <main className="relative z-10 flex flex-1 flex-col overflow-hidden bg-transparent">
-        {availableUpdate?.availableVersion && (
+        {availableUpdate && updateNotice(availableUpdate) && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border-brand/40 bg-bg-brand-primary/95 px-6 py-2.5 backdrop-blur-xs animate-[fd-page-in_180ms_cubic-bezier(0.16,1,0.3,1)_both] lg:px-8">
             <div className="flex flex-wrap items-center gap-2.5 text-xs">
               <Badge tone="success" dot>
-                Update Ready
+                {updateNotice(availableUpdate)?.badge}
               </Badge>
               <span className="text-text-primary">
-                FleetDeck{" "}
-                <strong className="font-mono">
-                  v{availableUpdate.availableVersion}
-                </strong>{" "}
-                has been downloaded and signature-verified.
+                {updateNotice(availableUpdate)?.message}
               </span>
             </div>
             <div className="flex items-center gap-2">
@@ -355,7 +352,7 @@ export function AppShell({
                   Later
                 </Button>
               )}
-              {onInstallUpdate && (
+              {onInstallUpdate && updateNotice(availableUpdate)?.canInstall && (
                 <Button
                   variant="primary"
                   size="xs"
