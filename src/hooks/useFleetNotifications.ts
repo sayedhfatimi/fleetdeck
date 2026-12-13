@@ -1,17 +1,9 @@
 import { api } from "@convex/_generated/api";
 import { useQuery } from "convex/react";
 import { useEffect, useRef } from "react";
+import { toast } from "@/components/ui/Toast";
 import { convertCurrency, formatMoney, parseFxRates } from "@/lib/currency";
 import { notifyDesktop } from "@/lib/notifications";
-
-const NOTIFIABLE_EVENTS = new Set([
-  "booted",
-  "failed",
-  "bootMissed",
-  "catalogChanged",
-  "deleteRefused",
-  "updateRefused",
-]);
 
 /**
  * Watches real-time convex-fleet `onEvent` records and optional burn-rate thresholds,
@@ -33,8 +25,11 @@ export function useFleetNotifications() {
       if (seenIdsRef.current.has(ev._id)) continue;
       seenIdsRef.current.add(ev._id);
       if (ev.createdAt < mountedAtRef.current) continue;
-      if (!NOTIFIABLE_EVENTS.has(ev.kind)) continue;
-      void notifyDesktop(`FleetDeck · ${ev.kind}`, ev.summary);
+      if (!ev.notify || !ev.title) continue;
+      toast[ev.tone ?? "info"](ev.title, {
+        description: ev.summary || undefined,
+      });
+      if (!document.hasFocus()) void notifyDesktop(ev.title, ev.summary);
     }
   }, [events]);
 

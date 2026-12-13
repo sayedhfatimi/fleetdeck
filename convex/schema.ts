@@ -105,6 +105,16 @@ export default defineSchema({
     account: v.optional(v.string()),
     provider: v.optional(v.string()),
     summary: v.string(),
+    title: v.optional(v.string()),
+    tone: v.optional(
+      v.union(
+        v.literal("success"),
+        v.literal("error"),
+        v.literal("warning"),
+        v.literal("info"),
+      ),
+    ),
+    notify: v.optional(v.boolean()),
     payloadJson: v.string(),
     createdAt: v.number(),
   }).index("by_createdAt", ["createdAt"]),

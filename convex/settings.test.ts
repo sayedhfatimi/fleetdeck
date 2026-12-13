@@ -3,7 +3,7 @@
 import { register as registerFleet } from "@sayedhfatimi/convex-fleet/test";
 import { convexTest } from "convex-test";
 import { describe, expect, it } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -152,5 +152,24 @@ describe("FleetDeck Convex backend", () => {
     // Sandbox account now appears in accountsStatus
     const accounts = await t.query(api.infrastructure.listAccountsStatus, {});
     expect(accounts.some((a) => a.id === "sandbox")).toBe(true);
+  });
+
+  it("onEvent stores a notifiable record and survives an unknown server", async () => {
+    const t = setupTestBackend();
+    await t.mutation(api.settings.ensureInitialized, {});
+    await t.mutation(internal.fleet.onEvent, {
+      event: {
+        type: "status",
+        id: "no-such-server",
+        previous: "creating",
+        status: "created",
+      },
+    });
+    const events = await t.query(api.reconciliation.listEvents, {});
+    expect(events[0]).toMatchObject({
+      title: "A server is running",
+      notify: true,
+      tone: "success",
+    });
   });
 });

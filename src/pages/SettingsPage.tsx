@@ -928,7 +928,7 @@ export function SettingsPage({
                   <FieldLabel label="Boot Deadline" />
                   <Input
                     className="font-mono"
-                    tooltip="Time convex-fleet waits after server creation before emitting a bootMissed event (e.g. 15m)."
+                    tooltip="How long a new server has to report its boot before it's marked as missed. Only used with a public boot callback URL."
                     value={bootDeadlineInput}
                     onChange={(e) => setBootDeadlineInput(e.target.value)}
                   />
@@ -942,6 +942,12 @@ export function SettingsPage({
                     value={bootCallbackInput}
                     onChange={(e) => setBootCallbackInput(e.target.value)}
                   />
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    Servers can't reach this computer by default, so FleetDeck
+                    checks readiness by probing SSH. A public callback needs a
+                    tunnel such as Tailscale Funnel; see the boot callback item
+                    in the FleetDeck issue tracker.
+                  </p>
                 </div>
                 <div>
                   <FieldLabel label="Row Retention" />
