@@ -45,6 +45,15 @@ describe("extractSection", () => {
     expect(extractSection(changelog, "0.2.0")).toBeNull();
   });
 
+  it("treats an empty section as missing", () => {
+    expect(
+      extractSection(
+        "## 0.1.1 — 2026-12-20\n\n## 0.1.0 — 2026-12-13\n\nx\n",
+        "0.1.1",
+      ),
+    ).toBeNull();
+  });
+
   it("does not match a longer version", () => {
     expect(
       extractSection("## 0.1.10 — 2026-12-20\n\nLater.\n", "0.1.1"),

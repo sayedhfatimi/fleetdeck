@@ -20,7 +20,7 @@ export function updateNotice(status: UpdateStatus): UpdateNotice | null {
     case "packageManager":
       return {
         badge: "Update Available",
-        message: `FleetDeck v${version} is available. This copy was installed with a package manager, so update it there (on Arch, fleetdeck-bin from the AUR).`,
+        message: `FleetDeck v${version} is available. This copy was installed with a package manager, so update it there: on Arch, fleetdeck-bin from the AUR; for a .deb or .rpm, download the new package from the GitHub release.`,
         canInstall: false,
       };
     default:

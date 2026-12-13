@@ -27,7 +27,7 @@ function parseArgs(argv) {
 
 /**
  * Returns the body under `## <version> — <date>` up to the next `## `
- * heading, trimmed, or null when no heading names exactly that version.
+ * heading, trimmed, or null when no heading names exactly that version or its body is empty.
  */
 export function extractSection(changelog, version) {
   const lines = changelog.split(/\r?\n/);
@@ -44,10 +44,11 @@ export function extractSection(changelog, version) {
       break;
     }
   }
-  return lines
+  const body = lines
     .slice(start + 1, end)
     .join("\n")
     .trim();
+  return body === "" ? null : body;
 }
 
 function main() {

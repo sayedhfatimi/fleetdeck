@@ -24,7 +24,7 @@ describe("updateNotice", () => {
     expect(updateNotice(status({ mode: "packageManager" }))).toEqual({
       badge: "Update Available",
       message:
-        "FleetDeck v0.2.0 is available. This copy was installed with a package manager, so update it there (on Arch, fleetdeck-bin from the AUR).",
+        "FleetDeck v0.2.0 is available. This copy was installed with a package manager, so update it there: on Arch, fleetdeck-bin from the AUR; for a .deb or .rpm, download the new package from the GitHub release.",
       canInstall: false,
     });
   });
