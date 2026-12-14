@@ -39,29 +39,49 @@ fn get_backend_config(state: State<'_, AppState>) -> BackendConfig {
         })
 }
 
+/// Runs blocking work (an OS keyring prompt, `ssh -G` / `ssh-add`) on Tauri's
+/// blocking pool. With the `async` commands below, nothing waits on the main
+/// thread, so the window stays responsive.
+fn off_main_thread<T, F>(work: F) -> impl std::future::Future<Output = Result<T, String>>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let task = tauri::async_runtime::spawn_blocking(work);
+    async move { task.await.map_err(|e| e.to_string()) }
+}
+
 #[tauri::command]
-fn set_provider_credential(
+async fn set_provider_credential(
     state: State<'_, AppState>,
     account: String,
     credentials: ProviderCredentials,
 ) -> Result<CredentialStatus, String> {
-    state
-        .keyring
-        .set_provider(&account, credentials)
-        .map_err(|e| e.to_string())
+    let keyring = state.keyring.clone();
+    off_main_thread(move || {
+        keyring
+            .set_provider(&account, credentials)
+            .map_err(|e| e.to_string())
+    })
+    .await?
 }
 
 #[tauri::command]
-fn delete_provider_credential(state: State<'_, AppState>, account: String) -> Result<(), String> {
-    state
-        .keyring
-        .delete_provider(&account)
-        .map_err(|e| e.to_string())
+async fn delete_provider_credential(
+    state: State<'_, AppState>,
+    account: String,
+) -> Result<(), String> {
+    let keyring = state.keyring.clone();
+    off_main_thread(move || keyring.delete_provider(&account).map_err(|e| e.to_string())).await?
 }
 
 #[tauri::command]
-fn list_credential_status(state: State<'_, AppState>, force: Option<bool>) -> Vec<CredentialStatus> {
-    state.keyring.list_status(force.unwrap_or(false))
+async fn list_credential_status(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<Vec<CredentialStatus>, String> {
+    let keyring = state.keyring.clone();
+    off_main_thread(move || keyring.list_status(force.unwrap_or(false))).await
 }
 
 #[tauri::command]
@@ -104,29 +124,35 @@ async fn probe_tcp_port(host: String, port: u16) -> bool {
 }
 
 #[tauri::command]
-fn open_ssh_terminal(
+async fn open_ssh_terminal(
     host: String,
     user: Option<String>,
     public_keys: Option<Vec<String>>,
 ) -> Result<(), String> {
-    ssh_tools::open_ssh_terminal(
-        &host,
-        user.as_deref().unwrap_or("root"),
-        &public_keys.unwrap_or_default(),
-    )
+    off_main_thread(move || {
+        ssh_tools::open_ssh_terminal(
+            &host,
+            user.as_deref().unwrap_or("root"),
+            &public_keys.unwrap_or_default(),
+        )
+    })
+    .await?
 }
 
 #[tauri::command]
-fn ssh_command(
+async fn ssh_command(
     host: String,
     user: Option<String>,
     public_keys: Option<Vec<String>>,
 ) -> Result<String, String> {
-    ssh_tools::ssh_command(
-        &host,
-        user.as_deref().unwrap_or("root"),
-        &public_keys.unwrap_or_default(),
-    )
+    off_main_thread(move || {
+        ssh_tools::ssh_command(
+            &host,
+            user.as_deref().unwrap_or("root"),
+            &public_keys.unwrap_or_default(),
+        )
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -314,4 +340,39 @@ pub fn run() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::time::{Duration, Instant};
+
+    /// Compiles only for a future: Tauri runs `async` commands on its async
+    /// runtime (`respond_async_serialized` -> `async_runtime::spawn`), and only
+    /// sync ones inline on the main thread.
+    fn is_async<F: Future>(_: F) {}
+
+    #[test]
+    fn slow_commands_are_async() {
+        is_async(open_ssh_terminal("h".into(), None, None));
+        is_async(ssh_command("h".into(), None, None));
+    }
+
+    #[test]
+    fn blocking_work_runs_off_the_calling_thread() {
+        tauri::async_runtime::block_on(async {
+            let caller = std::thread::current().id();
+            let started = Instant::now();
+            let slow = off_main_thread(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                std::thread::current().id()
+            });
+            // The caller keeps running while the work blocks elsewhere.
+            assert!(started.elapsed() < Duration::from_millis(100));
+            let worker = slow.await.unwrap();
+            assert_ne!(worker, caller);
+            assert!(started.elapsed() >= Duration::from_millis(300));
+        });
+    }
 }
