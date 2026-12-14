@@ -826,7 +826,7 @@ export function InstancesPage({
         open={adoptOpen}
         onClose={() => setAdoptOpen(false)}
         kinds={INSTANCE_ADOPT_KINDS}
-        accounts={accountOptions}
+        accounts={configured}
         title="Adopt Existing Instances"
         description="Brings existing servers into FleetDeck without replacing them—auto-protected and tagged with your Fleet ID where supported."
       />

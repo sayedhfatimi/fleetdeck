@@ -27,6 +27,7 @@ import {
   getDefaultLocation,
   getLocationOptions,
 } from "@/lib/providerCatalog";
+import { canCreateReservedIp } from "@/lib/reservedIp";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
 type InfraTab = "keys" | "firewalls" | "ips" | "images";
@@ -186,7 +187,7 @@ export function InfrastructurePage() {
         open={adoptOpen}
         onClose={() => setAdoptOpen(false)}
         kinds={RESOURCE_ADOPT_KINDS}
-        accounts={accountOptions}
+        accounts={configured}
         title="Adopt Existing Resources"
         description="Brings existing reserved IPs, firewalls, SSH keys and images into FleetDeck without replacing them—auto-protected and tagged with your Fleet ID where supported."
       />
@@ -567,6 +568,12 @@ export function InfrastructurePage() {
                     />
                   </div>
                   <Button
+                    disabled={
+                      !canCreateReservedIp({
+                        account: ipAccount,
+                        location: ipLocation,
+                      })
+                    }
                     variant="primary"
                     className="w-full"
                     onClick={async () => {

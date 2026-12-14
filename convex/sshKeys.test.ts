@@ -36,6 +36,24 @@ describe("sshPublicKeysFor", () => {
     expect(keys).toEqual([RSA, OP]);
   });
 
+  it("offers no keys for an adopted server: FleetDeck didn't put its keys on", () => {
+    const keys = sshPublicKeysFor(
+      { account: "hetzner", adopted: true },
+      {
+        inline: false,
+        keySets,
+        keyRows: [{ account: "hetzner", group: "work", status: "created" }],
+      },
+    );
+    expect(keys).toEqual([]);
+    expect(
+      sshPublicKeysFor(
+        { account: "gcp", adopted: true },
+        { inline: true, keySets, keyRows: [] },
+      ),
+    ).toEqual([]);
+  });
+
   it("ignores deleted, failed and ungrouped key rows", () => {
     const keys = sshPublicKeysFor(
       { account: "hetzner" },

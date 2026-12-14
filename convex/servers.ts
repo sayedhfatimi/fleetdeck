@@ -68,7 +68,7 @@ export const sshPublicKeys = query({
   handler: async (ctx, { id }): Promise<string[]> => {
     const { fleet, state } = await getFleet(ctx);
     const server = await fleet.get(ctx, id);
-    if (!server) return [];
+    if (!server || server.adopted) return [];
     const inline = fleet.capabilities(server.provider).sshKeys === "inline";
     const keyRows = inline
       ? []

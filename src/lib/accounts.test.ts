@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountsState,
   configuredAccounts,
   configuredProvidersLabel,
+  matrixRows,
   onlyConfigured,
   providersOf,
 } from "./accounts";
@@ -79,5 +81,39 @@ describe("configuredProvidersLabel", () => {
   it("says how many are configured", () => {
     expect(configuredProvidersLabel(0)).toBe("0 configured");
     expect(configuredProvidersLabel(2)).toBe("2 configured");
+  });
+});
+
+describe("accountsState", () => {
+  it("tells loading from none from some", () => {
+    expect(accountsState(undefined)).toBe("loading");
+    expect(accountsState([])).toBe("none");
+    expect(accountsState([{ id: "aws", label: "AWS" }])).toBe("ready");
+  });
+});
+
+describe("matrixRows", () => {
+  const rows = [
+    { provider: "hetzner", label: "Hetzner Cloud" },
+    { provider: "aws", label: "Amazon Web Services (EC2)" },
+    { provider: "gcp", label: "Google Compute Engine" },
+  ];
+  const acct = (id: string) => ({ id, label: id });
+
+  it("keeps configured providers' rows", () => {
+    expect(matrixRows(rows, [acct("aws")])).toEqual([rows[1]]);
+  });
+
+  it("labels the Hetzner row as the sandbox when only the sandbox uses it", () => {
+    expect(matrixRows(rows, [acct("sandbox"), acct("aws")])).toEqual([
+      { provider: "hetzner", label: "Sandbox (simulates Hetzner)" },
+      rows[1],
+    ]);
+  });
+
+  it("keeps Hetzner's own label when Hetzner itself is configured", () => {
+    expect(matrixRows(rows, [acct("sandbox"), acct("hetzner")])).toEqual([
+      rows[0],
+    ]);
   });
 });

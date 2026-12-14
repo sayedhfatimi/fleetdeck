@@ -144,6 +144,7 @@ fn identity_args(paths: &[String]) -> Vec<String> {
 }
 
 /// ssh's full argument list: the identity options, then `-- <target>`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn ssh_args(paths: &[String], target: &str) -> Vec<String> {
     let mut args = identity_args(paths);
     args.push("--".to_string());
@@ -163,12 +164,80 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
+/// Windows quoting for cmd.exe and PowerShell alike: double quotes (both
+/// keep single quotes as part of the word). Windows paths can't hold `"`.
+fn win_quote(s: &str) -> String {
+    let safe = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || r"\/._-=@:+,~".contains(c));
+    if safe {
+        s.to_string()
+    } else {
+        format!("\"{s}\"")
+    }
+}
+
+/// How a pasted command line quotes its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quoting {
+    /// sh, bash, zsh (Linux, macOS).
+    Posix,
+    /// cmd.exe and PowerShell.
+    Windows,
+}
+
+impl Quoting {
+    /// This platform's shells.
+    pub fn native() -> Self {
+        if cfg!(windows) {
+            Quoting::Windows
+        } else {
+            Quoting::Posix
+        }
+    }
+
+    fn quote(self, s: &str) -> String {
+        match self {
+            Quoting::Posix => shell_quote(s),
+            Quoting::Windows => win_quote(s),
+        }
+    }
+}
+
 /// The ssh command a user can paste into their own terminal.
-pub fn ssh_command_line(paths: &[String], target: &str) -> String {
+pub fn ssh_command_line_for(quoting: Quoting, paths: &[String], target: &str) -> String {
     let mut words = vec!["ssh".to_string()];
-    words.extend(identity_args(paths).iter().map(|a| shell_quote(a)));
+    words.extend(identity_args(paths).iter().map(|a| quoting.quote(a)));
     words.push(target.to_string());
     words.join(" ")
+}
+
+/// The command line Open SSH hands to `cmd /K` on Windows, which cmd parses
+/// once: every path is double-quoted, so `&`, `|`, `<`, `>` and `^` in it
+/// stay literal. cmd still expands `%VAR%` inside quotes, so if any path
+/// holds a `%` (or a `"`), no identity is passed at all and ssh runs as it
+/// did before FleetDeck chose keys.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_console_command(paths: &[String], target: &str) -> String {
+    let quotable = paths.iter().all(|p| !p.contains(['%', '"']));
+    let paths: &[String] = if quotable { paths } else { &[] };
+    let mut words = vec!["ssh".to_string()];
+    for path in paths {
+        words.push("-i".to_string());
+        words.push(format!("\"{path}\""));
+    }
+    if !paths.is_empty() {
+        words.push("-o".to_string());
+        words.push("IdentitiesOnly=yes".to_string());
+    }
+    words.push("--".to_string());
+    words.push(target.to_string());
+    format!("title FleetDeck SSH& {}", words.join(" "))
+}
+
+/// The POSIX-shell command line (macOS's Terminal runs it through a shell).
+pub fn ssh_command_line(paths: &[String], target: &str) -> String {
+    ssh_command_line_for(Quoting::Posix, paths, target)
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -201,7 +270,7 @@ fn agent_key_file_name(key: &str) -> Option<String> {
 }
 
 /// Writes an agent-only public key into `dir` (created 0700) as a 0600 file,
-/// reusing the same file for the same key, so a copied command keeps working
+/// reusing the same file for the same key (left untouched when identical), so a copied command keeps working
 /// and the folder holds at most one file per key.
 fn write_agent_key(dir: &Path, key: &str) -> Result<PathBuf, String> {
     let name = agent_key_file_name(key).ok_or("invalid public key")?;
@@ -213,6 +282,23 @@ fn write_agent_key(dir: &Path, key: &str) -> Result<PathBuf, String> {
     }
     let path = dir.join(name);
     let contents = format!("{}\n", key.trim());
+    // Already written: leave it be, so an ssh reading it never sees it
+    // truncated mid-rewrite. Only its mode is put right if needed.
+    if fs::read_to_string(&path).is_ok_and(|c| c == contents) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path)
+                .map_err(|e| e.to_string())?
+                .permissions()
+                .mode();
+            if mode & 0o777 != 0o600 {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(path);
+    }
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -236,14 +322,25 @@ fn agent_key_dir() -> Option<PathBuf> {
     dirs::cache_dir().map(|d| d.join("fleetdeck").join("ssh-identities"))
 }
 
-/// The `-i` paths for the wanted public keys: local `.pub` files where they
-/// exist, else a written public file for the agent's key.
+/// The file to give `-i` for a local `.pub`: its private key beside it when
+/// that exists (ssh can't load a private key from a `.pub` without an agent
+/// holding the key), else the `.pub` itself (the agent signs).
+fn identity_file(pub_path: &str) -> String {
+    match pub_path.strip_suffix(".pub") {
+        Some(private) if Path::new(private).is_file() => private.to_string(),
+        _ => pub_path.to_string(),
+    }
+}
+
+/// The `-i` paths for the wanted public keys: the local private key (or its
+/// `.pub` when only that exists), else a written public file for the agent's
+/// key.
 pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
     let identities = match_identities(public_keys, &read_local_ssh_keys());
     let mut paths = Vec::new();
     for identity in identities {
         match identity {
-            Identity::Local(path) => paths.push(path),
+            Identity::Local(path) => paths.push(identity_file(&path)),
             Identity::AgentOnly(key) => {
                 let dir = agent_key_dir().ok_or("no cache folder for SSH identities")?;
                 paths.push(write_agent_key(&dir, &key)?.display().to_string());
@@ -276,7 +373,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
 pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<String, String> {
     let target = validate_target(host, user)?;
     let paths = resolve_identity_paths(public_keys)?;
-    Ok(ssh_command_line(&paths, &target))
+    Ok(ssh_command_line_for(Quoting::native(), &paths, &target))
 }
 
 /// Environment changes that stop an AppImage's variables leaking into a child
@@ -332,9 +429,14 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // A new console running `cmd /K`, which keeps the window open after
+        // ssh exits. The line is passed raw so cmd parses it exactly once.
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         Command::new("cmd")
-            .args(["/C", "start", "FleetDeck SSH", "cmd", "/K", "ssh"])
-            .args(ssh_args(&paths, &target))
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .raw_arg("/K")
+            .raw_arg(windows_console_command(&paths, &target))
             .spawn()
             .map_err(|e| e.to_string())?;
         return Ok(());
@@ -568,6 +670,72 @@ mod tests {
     }
 
     #[test]
+    fn windows_command_line_double_quotes_paths() {
+        let paths = vec![
+            r"C:\Users\ann\.ssh\id_ed25519".to_string(),
+            r"C:\Users\John Smith\.ssh\id_ed25519".to_string(),
+        ];
+        assert_eq!(
+            ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4"),
+            r#"ssh -i C:\Users\ann\.ssh\id_ed25519 -i "C:\Users\John Smith\.ssh\id_ed25519" -o IdentitiesOnly=yes root@1.2.3.4"#
+        );
+    }
+
+    #[test]
+    fn windows_command_line_never_uses_single_quotes() {
+        let paths = vec![r"C:\Users\O'Neil\.ssh\id".to_string()];
+        let line = ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4");
+        assert_eq!(
+            line,
+            r#"ssh -i "C:\Users\O'Neil\.ssh\id" -o IdentitiesOnly=yes root@1.2.3.4"#
+        );
+    }
+
+    #[test]
+    fn posix_command_line_is_unchanged() {
+        let paths = vec!["/home/u/.ssh/id_ed25519".to_string()];
+        assert_eq!(
+            ssh_command_line_for(Quoting::Posix, &paths, "root@1.2.3.4"),
+            "ssh -i /home/u/.ssh/id_ed25519 -o IdentitiesOnly=yes root@1.2.3.4"
+        );
+    }
+
+    #[test]
+    fn windows_console_quotes_cmd_metacharacters() {
+        let paths = vec![r"C:\Users\R&D\.ssh\id_ed25519".to_string()];
+        assert_eq!(
+            windows_console_command(&paths, "root@1.2.3.4"),
+            r#"title FleetDeck SSH& ssh -i "C:\Users\R&D\.ssh\id_ed25519" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+        );
+        let paths = vec![r"C:\Users\a|b^c<d>e\.ssh\k".to_string()];
+        assert_eq!(
+            windows_console_command(&paths, "root@1.2.3.4"),
+            r#"title FleetDeck SSH& ssh -i "C:\Users\a|b^c<d>e\.ssh\k" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+        );
+    }
+
+    #[test]
+    fn windows_console_drops_identities_it_cannot_quote() {
+        // cmd expands %VAR% even inside quotes: fall back to plain ssh.
+        let paths = vec![
+            r"C:\Users\ann\.ssh\ok".to_string(),
+            r"C:\Users\100%off\.ssh\id".to_string(),
+        ];
+        assert_eq!(
+            windows_console_command(&paths, "root@1.2.3.4"),
+            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+        );
+    }
+
+    #[test]
+    fn windows_console_without_identities_is_plain_ssh() {
+        assert_eq!(
+            windows_console_command(&[], "root@1.2.3.4"),
+            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+        );
+    }
+
+    #[test]
     fn agent_key_file_name_is_stable_and_ignores_the_comment() {
         let a = agent_key_file_name(AGENT).unwrap();
         let b = agent_key_file_name("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnePassword renamed")
@@ -575,6 +743,45 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.starts_with("fleetdeck-") && a.ends_with(".pub"));
         assert_ne!(a, agent_key_file_name(ED).unwrap());
+    }
+
+    #[test]
+    fn a_local_key_uses_its_private_file_when_it_exists() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-priv-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let with_private = dir.join("id_ed25519.pub");
+        fs::write(&with_private, ED).unwrap();
+        fs::write(dir.join("id_ed25519"), "private").unwrap();
+        let pub_only = dir.join("op.pub");
+        fs::write(&pub_only, AGENT).unwrap();
+
+        assert_eq!(
+            identity_file(&with_private.display().to_string()),
+            dir.join("id_ed25519").display().to_string()
+        );
+        assert_eq!(
+            identity_file(&pub_only.display().to_string()),
+            pub_only.display().to_string()
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_identical_agent_key_file_is_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-same-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = write_agent_key(&dir, AGENT).unwrap();
+        let past = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        write_agent_key(&dir, AGENT).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), past);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
