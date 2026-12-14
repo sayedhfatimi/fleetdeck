@@ -19,11 +19,17 @@ pub enum KeyringError {
     Serde(#[from] serde_json::Error),
     #[error("stored credential is unreadable: {0}")]
     Corrupt(String),
+    /// UTF-16 units of the credential's JSON; the limit is `MAX_CHUNKS` chunks.
+    #[error("credential too large to store: {0} characters, limit 64,000")]
+    TooLarge(usize),
 }
 
 /// Longest value written to one keyring entry, in UTF-16 units: under keyring's
 /// Windows limit of 1,280 (`CRED_MAX_CREDENTIAL_BLOB_SIZE` 2,560 bytes as UTF-16).
 const CHUNK_MAX_UTF16_UNITS: usize = 1000;
+/// Most chunks one credential may use (64,000 UTF-16 units), far above any real
+/// credential. It also bounds the read and delete loops a stored header can drive.
+const MAX_CHUNKS: usize = 64;
 const CHUNKED_HEADER_PREFIX: &str = "fleetdeck-chunked:v1:";
 
 fn provider_key(account: &str) -> String {
@@ -88,7 +94,13 @@ impl ChunkedHeader {
         let (Ok(count), Ok(total)) = (count.parse::<usize>(), total.parse::<usize>()) else {
             return Some(Err(malformed()));
         };
-        if count == 0 {
+        // Each chunk holds 1 to CHUNK_MAX_UTF16_UNITS units, so a header outside these
+        // bounds is corrupt; this also keeps a corrupt count from driving a huge
+        // read or delete loop.
+        let fits = count
+            .checked_mul(CHUNK_MAX_UTF16_UNITS)
+            .is_none_or(|capacity| total <= capacity);
+        if count == 0 || count > MAX_CHUNKS || count > total || !fits {
             return Some(Err(malformed()));
         }
         Some(Ok(Self {
@@ -282,6 +294,10 @@ impl KeyringStore {
     ) -> Result<CredentialStatus, KeyringError> {
         Self::validate_account(account)?;
         let json = serde_json::to_string(&creds)?;
+        let units = utf16_len(&json);
+        if units > MAX_CHUNKS * CHUNK_MAX_UTF16_UNITS {
+            return Err(KeyringError::TooLarge(units));
+        }
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
 
@@ -319,9 +335,19 @@ impl KeyringStore {
                 count: chunks.len(),
                 total: utf16_len(&json),
             };
-            if let Err(err) = self.backend.set(&header_key, &header.encode()) {
-                self.delete_chunks_best_effort(account, &generation, chunks.len());
-                return Err(err);
+            let encoded = header.encode();
+            if let Err(err) = self.backend.set(&header_key, &encoded) {
+                // The write may have landed even though it reported an error (e.g. a
+                // lost D-Bus reply). If the stored header names the new generation,
+                // the save succeeded; deleting its chunks would destroy it.
+                let landed = matches!(
+                    self.backend.get(&header_key),
+                    Ok(Some(stored)) if stored == encoded
+                );
+                if !landed {
+                    self.delete_chunks_best_effort(account, &generation, chunks.len());
+                    return Err(err);
+                }
             }
         }
 
@@ -343,18 +369,21 @@ impl KeyringStore {
         })
     }
 
-    /// Removes the chunks the header names, then the header.
+    /// Removes the chunks the header names, then the header. If the header can't be
+    /// read (e.g. a non-UTF-8 value, or a denied macOS Keychain prompt), the header
+    /// entry is still removed, as 0.1.x did without reading; any chunks it named are
+    /// then left as orphans. The delete succeeds once the header entry is gone.
     pub fn delete_provider(&self, account: &str) -> Result<(), KeyringError> {
         Self::validate_account(account)?;
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
         let result = (|| {
-            // A read failure is returned (deleting only the header would orphan
-            // chunks holding secret material); a malformed header still lets the
-            // header itself be deleted.
+            // A malformed header still lets the header itself be deleted.
             let header = self
                 .backend
-                .get(&header_key)?
+                .get(&header_key)
+                .ok()
+                .flatten()
                 .and_then(|raw| ChunkedHeader::parse(&raw))
                 .and_then(Result::ok);
             if let Some(header) = header {
@@ -438,6 +467,12 @@ impl KeyringStore {
 
     /// Serialises multi-entry reads and writes so a reader never sees a header whose
     /// chunks another thread is replacing.
+    ///
+    /// Cost (accepted): the lock is held across blocking keyring calls, so one slow
+    /// operation (a macOS Keychain prompt waiting on the user, a slow D-Bus call)
+    /// stalls every other uncached read, save and delete, for every account,
+    /// including the secret broker's reads, until it finishes. Cached reads don't
+    /// take the lock.
     fn lock_storage(&self) -> std::sync::MutexGuard<'_, ()> {
         self.storage_lock
             .lock()
@@ -487,6 +522,8 @@ impl KeyringStore {
 pub(crate) mod test_support {
     use super::{KeyringError, ProviderCredentials, SecretBackend};
     use std::collections::HashMap;
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// keyring 3.6.3 on Windows rejects a password whose UTF-16 encoding is longer
@@ -494,11 +531,14 @@ pub(crate) mod test_support {
     pub(crate) const WINDOWS_MAX_UTF16_UNITS: usize = 1280;
 
     /// In-memory backend with the Windows Credential Manager size limit, which can be
-    /// told to fail the n-th `set`.
+    /// told to fail the n-th `set` (before or after writing) and to fail reads of a key.
     #[derive(Default)]
     pub(crate) struct MemoryBackend {
         entries: Mutex<HashMap<String, String>>,
-        fail_set_in: Mutex<Option<usize>>,
+        /// (sets left until the failing one, whether that set writes before failing)
+        fail_set_in: Mutex<Option<(usize, bool)>>,
+        failing_gets: Mutex<HashSet<String>>,
+        delete_calls: AtomicUsize,
     }
 
     impl MemoryBackend {
@@ -509,7 +549,23 @@ pub(crate) mod test_support {
         /// The n-th `set` from now (1 = the next one) fails without writing.
         pub(crate) fn fail_nth_set(&self, n: usize) {
             assert!(n >= 1);
-            *self.fail_set_in.lock().unwrap() = Some(n);
+            *self.fail_set_in.lock().unwrap() = Some((n, false));
+        }
+
+        /// The n-th `set` from now stores its value and then reports an error, as a
+        /// keyring call whose reply is lost (e.g. a D-Bus timeout) would.
+        pub(crate) fn fail_nth_set_after_writing(&self, n: usize) {
+            assert!(n >= 1);
+            *self.fail_set_in.lock().unwrap() = Some((n, true));
+        }
+
+        /// Every `get` of `key` fails (e.g. BadEncoding, or a denied macOS prompt).
+        pub(crate) fn fail_gets_of(&self, key: &str) {
+            self.failing_gets.lock().unwrap().insert(key.to_string());
+        }
+
+        pub(crate) fn delete_calls(&self) -> usize {
+            self.delete_calls.load(Ordering::SeqCst)
         }
 
         pub(crate) fn raw(&self, key: &str) -> Option<String> {
@@ -537,6 +593,11 @@ pub(crate) mod test_support {
 
     impl SecretBackend for MemoryBackend {
         fn get(&self, key: &str) -> Result<Option<String>, KeyringError> {
+            if self.failing_gets.lock().unwrap().contains(key) {
+                return Err(KeyringError::Backend(format!(
+                    "injected failure reading {key}"
+                )));
+            }
             Ok(self.raw(key))
         }
 
@@ -544,13 +605,16 @@ pub(crate) mod test_support {
             {
                 let mut fail = self.fail_set_in.lock().unwrap();
                 match *fail {
-                    Some(1) => {
+                    Some((1, writes)) => {
                         *fail = None;
+                        if writes {
+                            self.insert_raw(key, value);
+                        }
                         return Err(KeyringError::Backend(format!(
                             "injected failure writing {key}"
                         )));
                     }
-                    Some(n) => *fail = Some(n - 1),
+                    Some((n, writes)) => *fail = Some((n - 1, writes)),
                     None => {}
                 }
             }
@@ -565,6 +629,7 @@ pub(crate) mod test_support {
         }
 
         fn delete(&self, key: &str) -> Result<(), KeyringError> {
+            self.delete_calls.fetch_add(1, Ordering::SeqCst);
             self.remove_raw(key);
             Ok(())
         }
@@ -1115,6 +1180,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_header_write_that_lands_but_reports_an_error_is_a_save() {
+        let new = sa_with_project();
+        let new_count = utf16_len(&serde_json::to_string(&new.creds).unwrap()).div_ceil(1000);
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let previous = fixture("gcp oauth access token");
+        store.set_provider("gcp", previous.creds).unwrap();
+        let (old_gen, old_count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+
+        // The header is stored, then its reply is lost.
+        backend.fail_nth_set_after_writing(new_count + 1);
+        let status = store
+            .set_provider("gcp", new.creds.clone())
+            .expect("the header landed, so the save succeeded");
+        assert_eq!(
+            status.fingerprint.as_deref(),
+            Some(new.fingerprint.as_str())
+        );
+
+        // The new credential is intact and the old generation is gone.
+        let (new_gen, count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+        assert_ne!(new_gen, old_gen);
+        for key in chunk_keys("gcp", &old_gen, old_count) {
+            assert_eq!(backend.raw(&key), None, "old chunk {key} left behind");
+        }
+        let mut expected = chunk_keys("gcp", &new_gen, count);
+        expected.push("provider:gcp".to_string());
+        expected.sort();
+        assert_eq!(backend.keys(), expected);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&new.creds));
+        let cached = store.get_provider("gcp").unwrap().unwrap();
+        assert_eq!(json_of(&cached), json_of(&new.creds));
+    }
+
     fn stored_chunked_gcp() -> (Arc<MemoryBackend>, String, usize) {
         let backend = MemoryBackend::new();
         KeyringStore::with_backend(backend.clone())
@@ -1175,6 +1279,15 @@ mod tests {
             "fleetdeck-chunked:v1::1:10",
             "fleetdeck-chunked:v1:zz:1:10",
             "fleetdeck-chunked:v1:abc:1:10:extra",
+            // More chunks than units, or more units than the chunks can hold.
+            "fleetdeck-chunked:v1:abc:5:4",
+            "fleetdeck-chunked:v1:abc:4000000000:3900",
+            "fleetdeck-chunked:v1:abc:1:1001",
+            "fleetdeck-chunked:v1:abc:3:3001",
+            "fleetdeck-chunked:v1:abc:18446744073709551615:3900",
+            // Above the 64-chunk cap, even when count and total agree.
+            "fleetdeck-chunked:v1:abc:65:64001",
+            "fleetdeck-chunked:v1:abc:4000000000:4000000000",
         ] {
             let backend = MemoryBackend::new();
             backend.insert_raw("provider:gcp", header);
@@ -1182,11 +1295,96 @@ mod tests {
                 .get_provider("gcp")
                 .unwrap_err();
             assert!(matches!(err, KeyringError::Corrupt(_)), "{header}: {err}");
-            // It can still be deleted or overwritten.
+            // It can still be deleted (the header alone, no chunk loop) or overwritten.
             KeyringStore::with_backend(backend.clone())
                 .delete_provider("gcp")
                 .unwrap();
             assert!(backend.keys().is_empty(), "{header}");
+            assert_eq!(backend.delete_calls(), 1, "{header}");
+        }
+    }
+
+    #[test]
+    fn a_credential_needing_more_than_64_chunks_is_refused_before_writing() {
+        let overhead = utf16_len(r#"{"token":""}"#);
+        let token = |units: usize| ProviderCredentials::Token {
+            token: "t".repeat(units - overhead),
+        };
+
+        // 64,000 units is the most that fits: exactly 64 chunks.
+        let backend = MemoryBackend::new();
+        KeyringStore::with_backend(backend.clone())
+            .set_provider("hetzner", token(64_000))
+            .unwrap();
+        let (_, count, total) = parse_header(&backend.raw("provider:hetzner").unwrap());
+        assert_eq!((count, total), (64, 64_000));
+        assert!(KeyringStore::with_backend(backend)
+            .get_provider("hetzner")
+            .unwrap()
+            .is_some());
+
+        // One more unit is refused, nothing is written, the previous one survives.
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let previous = sa_with_project();
+        store
+            .set_provider("hetzner", previous.creds.clone())
+            .unwrap();
+        let before = backend.keys();
+        let err = store.set_provider("hetzner", token(64_001)).unwrap_err();
+        assert!(matches!(err, KeyringError::TooLarge(64_001)), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "credential too large to store: 64001 characters, limit 64,000"
+        );
+        assert_eq!(backend.keys(), before);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("hetzner")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&previous.creds));
+    }
+
+    #[test]
+    fn headers_at_the_count_bounds_parse() {
+        for (header, count, total) in [
+            ("fleetdeck-chunked:v1:abc:1:1", 1, 1),
+            ("fleetdeck-chunked:v1:abc:1:1000", 1, 1000),
+            ("fleetdeck-chunked:v1:abc:4:4", 4, 4),
+            ("fleetdeck-chunked:v1:abc:4:4000", 4, 4000),
+            ("fleetdeck-chunked:v1:abc:64:64000", 64, 64000),
+        ] {
+            let parsed = ChunkedHeader::parse(header).unwrap().unwrap();
+            assert_eq!((parsed.count, parsed.total), (count, total), "{header}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_entry_can_still_be_deleted() {
+        // Legacy or chunked: if the header can't be read, the header entry is still
+        // removed (as 0.1.x did, without reading) and the delete succeeds.
+        let legacy = MemoryBackend::new();
+        legacy.insert_raw(
+            "provider:gcp",
+            &serde_json::to_string(&sa_with_project().creds).unwrap(),
+        );
+        let (chunked, generation, count) = stored_chunked_gcp();
+        for (backend, left) in [
+            (legacy, Vec::new()),
+            (chunked, chunk_keys("gcp", &generation, count)),
+        ] {
+            let store = KeyringStore::with_backend(backend.clone());
+            backend.fail_gets_of("provider:gcp");
+            assert!(store.get_provider("gcp").is_err());
+            store
+                .delete_provider("gcp")
+                .expect("the header entry was removed");
+            assert_eq!(backend.raw("provider:gcp"), None);
+            // Chunks are deleted only when a header was read; these are orphans.
+            let mut left = left;
+            left.sort();
+            assert_eq!(backend.keys(), left);
+            assert!(store.get_provider("gcp").unwrap().is_none());
         }
     }
 
