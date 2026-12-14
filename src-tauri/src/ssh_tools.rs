@@ -236,14 +236,25 @@ fn agent_key_dir() -> Option<PathBuf> {
     dirs::cache_dir().map(|d| d.join("fleetdeck").join("ssh-identities"))
 }
 
-/// The `-i` paths for the wanted public keys: local `.pub` files where they
-/// exist, else a written public file for the agent's key.
+/// The file to give `-i` for a local `.pub`: its private key beside it when
+/// that exists (ssh can't load a private key from a `.pub` without an agent
+/// holding the key), else the `.pub` itself (the agent signs).
+fn identity_file(pub_path: &str) -> String {
+    match pub_path.strip_suffix(".pub") {
+        Some(private) if Path::new(private).is_file() => private.to_string(),
+        _ => pub_path.to_string(),
+    }
+}
+
+/// The `-i` paths for the wanted public keys: the local private key (or its
+/// `.pub` when only that exists), else a written public file for the agent's
+/// key.
 pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
     let identities = match_identities(public_keys, &read_local_ssh_keys());
     let mut paths = Vec::new();
     for identity in identities {
         match identity {
-            Identity::Local(path) => paths.push(path),
+            Identity::Local(path) => paths.push(identity_file(&path)),
             Identity::AgentOnly(key) => {
                 let dir = agent_key_dir().ok_or("no cache folder for SSH identities")?;
                 paths.push(write_agent_key(&dir, &key)?.display().to_string());
@@ -575,6 +586,28 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.starts_with("fleetdeck-") && a.ends_with(".pub"));
         assert_ne!(a, agent_key_file_name(ED).unwrap());
+    }
+
+    #[test]
+    fn a_local_key_uses_its_private_file_when_it_exists() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-priv-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let with_private = dir.join("id_ed25519.pub");
+        fs::write(&with_private, ED).unwrap();
+        fs::write(dir.join("id_ed25519"), "private").unwrap();
+        let pub_only = dir.join("op.pub");
+        fs::write(&pub_only, AGENT).unwrap();
+
+        assert_eq!(
+            identity_file(&with_private.display().to_string()),
+            dir.join("id_ed25519").display().to_string()
+        );
+        assert_eq!(
+            identity_file(&pub_only.display().to_string()),
+            pub_only.display().to_string()
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
