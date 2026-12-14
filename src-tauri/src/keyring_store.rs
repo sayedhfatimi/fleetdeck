@@ -1,6 +1,7 @@
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -295,6 +296,20 @@ impl Cached {
     }
 }
 
+/// Test-only hook run after each account of a forced read.
+#[cfg(test)]
+type ForcedHook = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The last finished forced status read.
+#[derive(Default)]
+struct ForcedRead {
+    /// How many forced reads have finished.
+    finished: u64,
+    /// The write counter when the last one started.
+    started_at_write: u64,
+    result: Vec<CredentialStatus>,
+}
+
 /// Thread-safe OS Keyring wrapper with an in-memory unlocked session cache
 /// so macOS Keychain / Linux Secret Service don't prompt on every provider call.
 /// Failed reads are cached too, so a denied prompt isn't shown again by every
@@ -305,8 +320,14 @@ pub struct KeyringStore {
     cache: Arc<RwLock<HashMap<String, Cached>>>,
     storage_lock: Arc<Mutex<()>>,
     forced_flight: Arc<Mutex<()>>,
-    forced_done: Arc<Mutex<(u64, Vec<CredentialStatus>)>>,
+    forced_done: Arc<Mutex<ForcedRead>>,
+    /// Bumped by every save and remove: a forced read that started before a
+    /// write isn't reused by one that arrived after it.
+    writes: Arc<AtomicU64>,
     clock: Arc<dyn Fn() -> Instant + Send + Sync>,
+    /// Test-only: runs after each account of a forced read (outside the lock).
+    #[cfg(test)]
+    forced_hook: Option<ForcedHook>,
 }
 
 impl Default for KeyringStore {
@@ -326,9 +347,18 @@ impl KeyringStore {
             cache: Arc::new(RwLock::new(HashMap::new())),
             storage_lock: Arc::new(Mutex::new(())),
             forced_flight: Arc::new(Mutex::new(())),
-            forced_done: Arc::new(Mutex::new((0, Vec::new()))),
+            forced_done: Arc::new(Mutex::new(ForcedRead::default())),
+            writes: Arc::new(AtomicU64::new(0)),
             clock: Arc::new(Instant::now),
+            #[cfg(test)]
+            forced_hook: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_forced_hook(mut self, hook: ForcedHook) -> Self {
+        self.forced_hook = Some(hook);
+        self
     }
 
     /// The same store reading time from `clock` (tests move it).
@@ -357,6 +387,7 @@ impl KeyringStore {
     ) -> Result<CredentialStatus, KeyringError> {
         Self::validate_account(account)?;
         let result = self.store_provider(account, creds);
+        self.writes.fetch_add(1, Ordering::SeqCst);
         if result.is_err() {
             // Whatever is stored now, the next read asks the keyring again.
             if let Ok(mut guard) = self.cache.write() {
@@ -451,6 +482,7 @@ impl KeyringStore {
         let _guard = self.lock_storage();
         let (header, warning) = self.header_for_delete(account);
         let result = self.backend.delete(&header_key);
+        self.writes.fetch_add(1, Ordering::SeqCst);
         if let (Ok(()), Some(warning)) = (&result, warning) {
             eprintln!("{warning}");
         }
@@ -619,26 +651,38 @@ impl KeyringStore {
     /// another is in progress waits for it and returns its result, rather than
     /// queueing a second full read (and a second round of prompts).
     fn forced_status(&self) -> Vec<CredentialStatus> {
-        let seen = self.forced_lock().0;
+        let seen_finished = self.forced_lock().finished;
+        let seen_write = self.writes.load(Ordering::SeqCst);
         let _flight = self
             .forced_flight
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         {
+            // Reuse a read that finished while this one waited, but only if it
+            // started after every save or remove this one knows of.
             let done = self.forced_lock();
-            if done.0 != seen {
-                return done.1.clone();
+            if done.finished != seen_finished && done.started_at_write >= seen_write {
+                return done.result.clone();
             }
         }
-        let statuses = Self::statuses(|account| self.read_and_cache(account, true));
+        let started_at_write = self.writes.load(Ordering::SeqCst);
+        let statuses = Self::statuses(|account| {
+            let read = self.read_and_cache(account, true);
+            #[cfg(test)]
+            if let Some(hook) = &self.forced_hook {
+                hook(account);
+            }
+            read
+        });
         let mut done = self.forced_lock();
-        done.0 += 1;
-        done.1 = statuses.clone();
+        done.finished += 1;
+        done.started_at_write = started_at_write;
+        done.result = statuses.clone();
         statuses
     }
 
-    /// The count of finished forced reads, and the last one's result.
-    fn forced_lock(&self) -> std::sync::MutexGuard<'_, (u64, Vec<CredentialStatus>)> {
+    /// The last finished forced read.
+    fn forced_lock(&self) -> std::sync::MutexGuard<'_, ForcedRead> {
         self.forced_done
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1843,6 +1887,79 @@ mod tests {
         // A forced read after it has finished reads again.
         store.list_status(true);
         assert_eq!(backend.get_calls(), 12);
+    }
+
+    /// Runs `write` while forced read A is paused just after reading hetzner,
+    /// then starts forced read B (which waits for A) and lets A finish.
+    /// Returns (A's result, B's result).
+    fn forced_reads_around(
+        store: KeyringStore,
+        write: impl FnOnce(&KeyringStore),
+    ) -> (Vec<CredentialStatus>, Vec<CredentialStatus>) {
+        use std::sync::mpsc::channel;
+        let (read_tx, read_rx) = channel::<()>();
+        let (go_tx, go_rx) = channel::<()>();
+        let (read_tx, go_rx) = (Mutex::new(read_tx), Mutex::new(go_rx));
+        let store = store.with_forced_hook(Arc::new(move |account: &str| {
+            if account == "hetzner" {
+                read_tx.lock().unwrap().send(()).unwrap();
+                go_rx.lock().unwrap().recv().unwrap();
+            }
+        }));
+        let a = {
+            let store = store.clone();
+            std::thread::spawn(move || store.list_status(true))
+        };
+        read_rx.recv().unwrap();
+        // A has read hetzner and is still in progress: the write lands now.
+        write(&store);
+        let b = {
+            let store = store.clone();
+            std::thread::spawn(move || store.list_status(true))
+        };
+        // B has arrived and waits for A; let A finish.
+        std::thread::sleep(Duration::from_millis(150));
+        go_tx.send(()).unwrap();
+        // B's own read (if it does one) passes the hook too.
+        let _ = read_rx.recv_timeout(Duration::from_secs(5));
+        let _ = go_tx.send(());
+        (a.join().unwrap(), b.join().unwrap())
+    }
+
+    fn configured(statuses: &[CredentialStatus], account: &str) -> bool {
+        statuses
+            .iter()
+            .any(|s| s.account == account && s.configured)
+    }
+
+    fn hetzner_token() -> ProviderCredentials {
+        ProviderCredentials::Token {
+            token: "hetzner-token".to_string(),
+        }
+    }
+
+    #[test]
+    fn a_forced_read_after_a_save_mid_read_does_its_own_read() {
+        let store = KeyringStore::with_backend(MemoryBackend::new());
+        let (a, b) = forced_reads_around(store, |store| {
+            store.set_provider("hetzner", hetzner_token()).unwrap();
+        });
+        assert!(!configured(&a, "hetzner"), "A read hetzner before the save");
+        assert!(configured(&b, "hetzner"), "B shows the saved key");
+    }
+
+    #[test]
+    fn a_forced_read_after_a_remove_mid_read_does_its_own_read() {
+        let store = KeyringStore::with_backend(MemoryBackend::new());
+        store.set_provider("hetzner", hetzner_token()).unwrap();
+        let (a, b) = forced_reads_around(store, |store| {
+            store.delete_provider("hetzner").unwrap();
+        });
+        assert!(
+            configured(&a, "hetzner"),
+            "A read hetzner before the remove"
+        );
+        assert!(!configured(&b, "hetzner"), "B shows the key removed");
     }
 
     #[test]
