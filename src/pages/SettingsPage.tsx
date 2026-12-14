@@ -25,18 +25,19 @@ import {
   Toggle,
 } from "@/components/ui/Controls";
 import { InfoTooltip } from "@/components/ui/Overlay";
+import { useCredentialStatus } from "@/hooks/useCredentialStatus";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { cn } from "@/lib/cn";
+import { removeCredential, storeCredential } from "@/lib/credentials";
 import { parseFxRates, SUPPORTED_CURRENCIES } from "@/lib/currency";
+import { errorText } from "@/lib/feedback";
 import { formatLocationName } from "@/lib/providerCatalog";
 import {
   type BackendConfig,
-  type CredentialStatus,
   checkForUpdate,
   deleteProviderCredential,
   getAppVersion,
   installUpdate,
-  listCredentialStatus,
   type ProviderCredentialPayload,
   setCloseToTray,
   setProviderCredential,
@@ -93,9 +94,15 @@ export function SettingsPage({
   );
   const resetSandbox = useMutation(api.sim.hetzner.resetSandbox);
 
-  const [keyringStatuses, setKeyringStatuses] = useState<CredentialStatus[]>(
-    [],
-  );
+  const credentialStatus = useCredentialStatus();
+  const keyringStatuses = credentialStatus.statuses ?? [];
+  const refreshCredentialStatus = credentialStatus.refresh;
+
+  // Re-read the keyring whenever Providers is shown: it may have been locked
+  // (or its unlock prompt dismissed) when the app started.
+  useEffect(() => {
+    if (tab === "providers") void refreshCredentialStatus(true);
+  }, [tab, refreshCredentialStatus]);
   const [editingProviderId, setEditingProviderId] = useState<string | null>(
     null,
   );
@@ -119,7 +126,6 @@ export function SettingsPage({
   const [fxDraft, setFxDraft] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    void listCredentialStatus().then(setKeyringStatuses);
     void getAppVersion().then(setAppVersion);
   }, []);
 
@@ -185,33 +191,43 @@ export function SettingsPage({
         };
       }
 
-      const status = await setProviderCredential(accountId, payload);
-      await updateProviderConfig({
+      await storeCredential(
+        {
+          set: setProviderCredential,
+          updateConfig: updateProviderConfig,
+          refresh: () => credentialStatus.refresh(true),
+        },
         accountId,
-        enabled: true,
-        fingerprint: status.fingerprint,
-      });
-      setKeyringStatuses(await listCredentialStatus());
+        payload,
+      );
       setEditingProviderId(null);
       setForm(EMPTY_FORM);
       setFeedback(`Stored ${accountId} credentials securely in OS Keyring.`);
       await syncCatalogNow();
     } catch (err) {
-      setFeedback((err as Error).message);
+      setFeedback(errorText(err));
     } finally {
       setSavingKey(false);
     }
   };
 
   const handleDeleteCredential = async (accountId: string) => {
-    await deleteProviderCredential(accountId);
-    await updateProviderConfig({
-      accountId,
-      enabled: false,
-      fingerprint: null,
-    });
-    setKeyringStatuses(await listCredentialStatus());
-    setFeedback(`Removed ${accountId} credentials from OS Keyring.`);
+    setFeedback(null);
+    try {
+      await removeCredential(
+        {
+          remove: deleteProviderCredential,
+          updateConfig: updateProviderConfig,
+          refresh: () => credentialStatus.refresh(true),
+        },
+        accountId,
+      );
+      setFeedback(`Removed ${accountId} credentials from OS Keyring.`);
+    } catch (err) {
+      setFeedback(
+        `Couldn't remove ${accountId} credentials: ${errorText(err)}`,
+      );
+    }
   };
 
   const handleSaveFleetIdentity = async () => {

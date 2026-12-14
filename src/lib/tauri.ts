@@ -59,7 +59,14 @@ export async function getBackendConfig(): Promise<BackendConfig> {
   return await invoke<BackendConfig>("get_backend_config");
 }
 
-export async function listCredentialStatus(): Promise<CredentialStatus[]> {
+/**
+ * Each provider's keyring status. Unforced, the app's session cache answers
+ * where it can (no OS prompt, also for a read that failed before); `force`
+ * reads the keyring again.
+ */
+export async function listCredentialStatus(
+  force = false,
+): Promise<CredentialStatus[]> {
   if (!isTauriRuntime()) {
     return ["hetzner", "aws", "gcp", "vultr", "linode", "digitalocean"].map(
       (account) => ({
@@ -69,7 +76,7 @@ export async function listCredentialStatus(): Promise<CredentialStatus[]> {
       }),
     );
   }
-  return await invoke<CredentialStatus[]>("list_credential_status");
+  return await invoke<CredentialStatus[]>("list_credential_status", { force });
 }
 
 export async function setProviderCredential(
@@ -120,15 +127,30 @@ export async function probeTcpPort(host: string, port = 22): Promise<boolean> {
   return await invoke<boolean>("probe_tcp_port", { host, port });
 }
 
+/**
+ * Opens a terminal running ssh to `user@host`. With `publicKeys`, ssh offers
+ * only those identities (local `.pub` files, or the agent's matching keys).
+ */
 export async function openSshTerminal(
   host: string,
   user = "root",
+  publicKeys: string[] = [],
 ): Promise<void> {
   if (!isTauriRuntime()) {
     await copyText(`ssh ${user}@${host}`, "SSH command");
     return;
   }
-  await invoke("open_ssh_terminal", { host, user });
+  await invoke("open_ssh_terminal", { host, user, publicKeys });
+}
+
+/** The exact ssh command Open SSH runs for these keys, for Copy SSH command. */
+export async function sshCommand(
+  host: string,
+  user = "root",
+  publicKeys: string[] = [],
+): Promise<string> {
+  if (!isTauriRuntime()) return `ssh ${user}@${host}`;
+  return await invoke<string>("ssh_command", { host, user, publicKeys });
 }
 
 export async function getAppVersion(): Promise<string> {

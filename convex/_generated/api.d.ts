@@ -19,6 +19,7 @@ import type * as reconciliation from "../reconciliation.js";
 import type * as servers from "../servers.js";
 import type * as settings from "../settings.js";
 import type * as sim_hetzner from "../sim/hetzner.js";
+import type * as sshKeys from "../sshKeys.js";
 import type * as usage from "../usage.js";
 
 import type {
@@ -39,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   servers: typeof servers;
   settings: typeof settings;
   "sim/hetzner": typeof sim_hetzner;
+  sshKeys: typeof sshKeys;
   usage: typeof usage;
 }>;
 

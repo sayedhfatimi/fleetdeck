@@ -1,15 +1,17 @@
 import { api } from "@convex/_generated/api";
-import { MVP_PROVIDERS } from "@convex/constants";
 import { Globe02, Plus, Trash01 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { FieldLabel, Input, Select } from "@/components/ui/Controls";
+import { NoProvidersState } from "@/components/ui/NoProvidersState";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge } from "@/components/ui/ResourceBadge";
+import { useAccountOptions } from "@/hooks/useCredentialStatus";
 import {
+  type AccountOption,
   BASE_OS_IMAGES,
   formatLocationName,
   formatServerTypeName,
@@ -17,7 +19,6 @@ import {
   getDefaultServerType,
   getLocationOptions,
   getServerTypeOptions,
-  getShortProviderLabel,
 } from "@/lib/providerCatalog";
 
 type CandidateDraft = {
@@ -83,24 +84,62 @@ function AvailabilityPanel({ regionName }: { regionName: string }) {
   );
 }
 
+/** A candidate moved to `account`, with that provider's default location and size. */
+function candidateOn(
+  c: Pick<CandidateDraft, "key" | "image">,
+  account: string,
+): CandidateDraft {
+  return {
+    ...c,
+    account,
+    location: getDefaultLocation(account),
+    serverType: getDefaultServerType(account),
+  };
+}
+
+/** A new fallback's account: the next configured one after the last candidate's. */
+function nextFallbackAccount(
+  accounts: readonly AccountOption[],
+  last: string | undefined,
+): string {
+  const i = accounts.findIndex((a) => a.id === last);
+  return accounts[(i + 1) % accounts.length]?.id ?? "";
+}
+
 export function RegionsPage() {
-  const settingsBundle = useQuery(api.settings.getDeckSettings);
   const regions = useQuery(api.infrastructure.listRegions);
   const saveRegion = useMutation(api.infrastructure.saveRegion);
   const deleteRegion = useMutation(api.infrastructure.deleteRegion);
-  const sandboxMode = settingsBundle?.settings?.sandboxMode ?? false;
+  const configured = useAccountOptions();
+  const accountOptions = configured ?? [];
+  const noProviders = configured !== undefined && configured.length === 0;
 
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [candidates, setCandidates] = useState<CandidateDraft[]>([
     {
       key: "cand-0",
-      account: "hetzner",
-      location: getDefaultLocation("hetzner"),
-      serverType: getDefaultServerType("hetzner"),
+      account: "",
+      location: "",
+      serverType: "",
       image: "ubuntu-24.04",
     },
   ]);
+
+  // Candidates on an account that isn't configured move to the first one.
+  const firstAccount = configured?.[0]?.id;
+  const offeredIds = (configured ?? []).map((a) => a.id).join(",");
+  useEffect(() => {
+    if (firstAccount === undefined) return;
+    const offered = new Set(offeredIds.split(","));
+    setCandidates((prev) =>
+      prev.some((c) => !offered.has(c.account))
+        ? prev.map((c) =>
+            offered.has(c.account) ? c : candidateOn(c, firstAccount),
+          )
+        : prev,
+    );
+  }, [firstAccount, offeredIds]);
   const [error, setError] = useState<string | null>(null);
 
   const updateCandidate = (
@@ -159,168 +198,170 @@ export function RegionsPage() {
             title="New Failover Region"
             description="Pick providers, locations, and sizes in failover priority order."
           />
-          <div className="space-y-4 p-5">
-            {error && (
-              <div className="rounded-lg border border-border-error bg-bg-error-primary px-3 py-2 text-xs text-text-error-primary">
-                {error}
+          {noProviders ? (
+            <div className="p-5">
+              <NoProvidersState what="declare a failover region" />
+            </div>
+          ) : (
+            <div className="space-y-4 p-5">
+              {error && (
+                <div className="rounded-lg border border-border-error bg-bg-error-primary px-3 py-2 text-xs text-text-error-primary">
+                  {error}
+                </div>
+              )}
+              <div>
+                <FieldLabel label="Region Name" />
+                <Input
+                  className="font-mono"
+                  placeholder="e.g. eu-primary"
+                  tooltip="A friendly alias (e.g. eu-primary) you pick when launching failover-enabled instances."
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
               </div>
-            )}
-            <div>
-              <FieldLabel label="Region Name" />
-              <Input
-                className="font-mono"
-                placeholder="e.g. eu-primary"
-                tooltip="A friendly alias (e.g. eu-primary) you pick when launching failover-enabled instances."
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-            <div>
-              <FieldLabel label="Description" />
-              <Input
-                placeholder="Hetzner Falkenstein → Helsinki → AWS Frankfurt"
-                tooltip="Optional note describing this failover chain."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </div>
+              <div>
+                <FieldLabel label="Description" />
+                <Input
+                  placeholder="Hetzner Falkenstein → Helsinki → AWS Frankfurt"
+                  tooltip="Optional note describing this failover chain."
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </div>
 
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-text-secondary">
-                  Ordered Candidates
-                </span>
-                <Button
-                  variant="tertiary"
-                  size="xs"
-                  onClick={() =>
-                    setCandidates([
-                      ...candidates,
-                      {
-                        key: `cand-${Date.now()}-${candidates.length}`,
-                        account: "aws",
-                        location: "eu-central-1",
-                        serverType: "t3.small",
-                        image: "ubuntu-24.04",
-                      },
-                    ])
-                  }
-                  iconLeading={<Plus className="size-3.5" />}
-                >
-                  Add Fallback
-                </Button>
-              </div>
-              {candidates.map((cand, idx) => {
-                const locationOptions = getLocationOptions(cand.account);
-                const typeOptions = getServerTypeOptions(cand.account);
-                return (
-                  <div
-                    key={cand.key}
-                    className="space-y-2.5 rounded-lg border border-border-secondary bg-bg-secondary p-3"
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-text-secondary">
+                    Ordered Candidates
+                  </span>
+                  <Button
+                    variant="tertiary"
+                    size="xs"
+                    onClick={() =>
+                      setCandidates([
+                        ...candidates,
+                        candidateOn(
+                          {
+                            key: `cand-${Date.now()}-${candidates.length}`,
+                            image: "ubuntu-24.04",
+                          },
+                          nextFallbackAccount(
+                            accountOptions,
+                            candidates.at(-1)?.account,
+                          ),
+                        ),
+                      ])
+                    }
+                    iconLeading={<Plus className="size-3.5" />}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium text-text-secondary">
-                        Candidate #{idx + 1}
-                        {idx === 0 ? " (Primary)" : " (Fallback)"}
-                      </span>
-                      {candidates.length > 1 && (
-                        <button
-                          type="button"
-                          aria-label={`Remove candidate ${idx + 1}`}
-                          onClick={() =>
-                            setCandidates(
-                              candidates.filter((_, i) => i !== idx),
-                            )
-                          }
-                          className="cursor-pointer text-text-quaternary transition-colors hover:text-text-error-primary"
-                        >
-                          <Trash01 className="size-3.5" />
-                        </button>
-                      )}
+                    Add Fallback
+                  </Button>
+                </div>
+                {candidates.map((cand, idx) => {
+                  const locationOptions = getLocationOptions(cand.account);
+                  const typeOptions = getServerTypeOptions(cand.account);
+                  return (
+                    <div
+                      key={cand.key}
+                      className="space-y-2.5 rounded-lg border border-border-secondary bg-bg-secondary p-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-medium text-text-secondary">
+                          Candidate #{idx + 1}
+                          {idx === 0 ? " (Primary)" : " (Fallback)"}
+                        </span>
+                        {candidates.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`Remove candidate ${idx + 1}`}
+                            onClick={() =>
+                              setCandidates(
+                                candidates.filter((_, i) => i !== idx),
+                              )
+                            }
+                            className="cursor-pointer text-text-quaternary transition-colors hover:text-text-error-primary"
+                          >
+                            <Trash01 className="size-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="space-y-2.5">
+                        <div>
+                          <span className="mb-1 block text-[11px] text-text-tertiary">
+                            Provider
+                          </span>
+                          <Select
+                            aria-label={`Candidate ${idx + 1} provider`}
+                            value={cand.account}
+                            options={accountOptions.map((a) => ({
+                              value: a.id,
+                              label: a.label,
+                            }))}
+                            onValueChange={(next) =>
+                              handleAccountChange(idx, next)
+                            }
+                          />
+                        </div>
+                        <div>
+                          <span className="mb-1 block text-[11px] text-text-tertiary">
+                            Location
+                          </span>
+                          <Select
+                            aria-label={`Candidate ${idx + 1} location`}
+                            value={cand.location}
+                            options={locationOptions}
+                            onValueChange={(val) =>
+                              updateCandidate(idx, { location: val })
+                            }
+                          />
+                        </div>
+                        <div>
+                          <span className="mb-1 block text-[11px] text-text-tertiary">
+                            Instance Size
+                          </span>
+                          <Select
+                            aria-label={`Candidate ${idx + 1} instance size`}
+                            value={cand.serverType}
+                            options={typeOptions}
+                            onValueChange={(val) =>
+                              updateCandidate(idx, { serverType: val })
+                            }
+                          />
+                        </div>
+                        <div>
+                          <span className="mb-1 block text-[11px] text-text-tertiary">
+                            Operating System
+                          </span>
+                          <Select
+                            aria-label={`Candidate ${idx + 1} operating system`}
+                            value={cand.image}
+                            onChange={(e) =>
+                              updateCandidate(idx, { image: e.target.value })
+                            }
+                          >
+                            {BASE_OS_IMAGES.map((img) => (
+                              <option key={img.code} value={img.code}>
+                                {img.label}
+                              </option>
+                            ))}
+                          </Select>
+                        </div>
+                      </div>
                     </div>
-                    <div className="space-y-2.5">
-                      <div>
-                        <span className="mb-1 block text-[11px] text-text-tertiary">
-                          Provider
-                        </span>
-                        <Select
-                          aria-label={`Candidate ${idx + 1} provider`}
-                          value={cand.account}
-                          onChange={(e) =>
-                            handleAccountChange(idx, e.target.value)
-                          }
-                        >
-                          {sandboxMode && (
-                            <option value="sandbox">
-                              {getShortProviderLabel("sandbox")}
-                            </option>
-                          )}
-                          {MVP_PROVIDERS.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {getShortProviderLabel(p.id)}
-                            </option>
-                          ))}
-                        </Select>
-                      </div>
-                      <div>
-                        <span className="mb-1 block text-[11px] text-text-tertiary">
-                          Location
-                        </span>
-                        <Select
-                          aria-label={`Candidate ${idx + 1} location`}
-                          value={cand.location}
-                          options={locationOptions}
-                          onValueChange={(val) =>
-                            updateCandidate(idx, { location: val })
-                          }
-                        />
-                      </div>
-                      <div>
-                        <span className="mb-1 block text-[11px] text-text-tertiary">
-                          Instance Size
-                        </span>
-                        <Select
-                          aria-label={`Candidate ${idx + 1} instance size`}
-                          value={cand.serverType}
-                          options={typeOptions}
-                          onValueChange={(val) =>
-                            updateCandidate(idx, { serverType: val })
-                          }
-                        />
-                      </div>
-                      <div>
-                        <span className="mb-1 block text-[11px] text-text-tertiary">
-                          Operating System
-                        </span>
-                        <Select
-                          aria-label={`Candidate ${idx + 1} operating system`}
-                          value={cand.image}
-                          onChange={(e) =>
-                            updateCandidate(idx, { image: e.target.value })
-                          }
-                        >
-                          {BASE_OS_IMAGES.map((img) => (
-                            <option key={img.code} value={img.code}>
-                              {img.label}
-                            </option>
-                          ))}
-                        </Select>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
 
-            <Button
-              variant="primary"
-              className="w-full"
-              disabled={!name.trim()}
-              onClick={() => void handleSave()}
-            >
-              Save Failover Region
-            </Button>
-          </div>
+              <Button
+                variant="primary"
+                className="w-full"
+                disabled={!name.trim()}
+                onClick={() => void handleSave()}
+              >
+                Save Failover Region
+              </Button>
+            </div>
+          )}
         </Card>
 
         <div className="space-y-4 lg:col-span-3">

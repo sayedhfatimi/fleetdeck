@@ -2,6 +2,7 @@ import type { CreateServerInput, ImageInput } from "@sayedhfatimi/convex-fleet";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getFleet } from "./fleet";
+import { sshPublicKeysFor } from "./sshKeys";
 
 const vKind = v.union(
   v.literal("server"),
@@ -55,6 +56,34 @@ export const getResource = query({
   handler: async (ctx, { id }) => {
     const { fleet } = await getFleet(ctx);
     return await fleet.get(ctx, id);
+  },
+});
+
+/**
+ * The declared SSH public keys to offer when opening SSH to a server (see
+ * `sshPublicKeysFor`); empty when none are known, so ssh behaves as before.
+ */
+export const sshPublicKeys = query({
+  args: { id: v.string() },
+  handler: async (ctx, { id }): Promise<string[]> => {
+    const { fleet, state } = await getFleet(ctx);
+    const server = await fleet.get(ctx, id);
+    if (!server || server.adopted) return [];
+    const inline = fleet.capabilities(server.provider).sshKeys === "inline";
+    const keyRows = inline
+      ? []
+      : (
+          await fleet.list(ctx, {
+            kind: "sshKey",
+            account: server.account,
+            paginationOpts: { numItems: 200, cursor: null },
+          })
+        ).page;
+    return sshPublicKeysFor(server, {
+      inline,
+      keySets: state.keySets,
+      keyRows,
+    });
   },
 });
 

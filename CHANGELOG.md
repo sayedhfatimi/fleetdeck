@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets that it can find, either as a private key in `~/.ssh` or in your SSH agent, including one set with `IdentityAgent` in `~/.ssh/config` such as 1Password's (`ssh -i <key> -o IdentitiesOnly=yes`), so ssh no longer runs out of attempts on other keys first. When it finds none of them, when looking up your agent or ssh config fails, or for servers you adopted, it runs a plain `ssh root@<ip>` as before. Copy SSH command copies exactly the command Open SSH runs, quoted for cmd and PowerShell on Windows.
+- Errors from the OS keyring when saving or removing a provider key are shown in Settings instead of nothing.
+- GCP service-account keys, and long AWS session tokens and GCP access tokens, can now be saved on Windows, where Credential Manager limits the size of one entry.
+
+### Added
+
+- Adopting confirms itself: a toast when the run starts, and another with its result (what was adopted, that nothing matched, or why it failed), each with a link to the run under Activity. The run list there now shows each run's result.
+- "Drift reported" on a sweep explains itself: hover it for the counts per check, or click it for a list of what was reported and why, with a link to those events in the Live Event Stream.
+
+### Changed
+
+- Activity & Sync is split into tabs: Sync & Reconciliation Runs, Resource Adoption Runs and Live Event Stream.
+- The Catalog is split into tabs: Synced Server Types and Provider Capabilities Matrix. Its provider filter uses the app's own dropdown.
+- Only providers with an API key appear across the app: the Catalog, the Dashboard, and the provider pickers for launching, adopting, failover regions and reserved IPs. In Sandbox Mode the simulated account counts as one. Settings → Providers still lists all six. With none set up, those places point you to Settings → Providers, with a Check again button. Opening Settings → Providers, pressing Check again, and saving or removing a key read the keyring at once, which can show a keyring prompt again. Elsewhere FleetDeck reuses what it last read: if a read failed, background provider calls and returning to the window try again at most once a minute; keys added or removed outside FleetDeck show after Settings → Providers or Check again. The Dashboard shows "n configured" instead of "n/6 providers".
+- Adopting is split by what it adopts: Instances has "Adopt Instances" (servers), and Infrastructure has "Adopt Resources" (reserved IPs, firewalls, SSH keys and images).
+
 ## 0.1.1 — 2026-12-13
 
 Fixes from testing v0.1.0 on Linux: one copy of the app at a time, working copy and paste, feedback for every action, and server states that match what the cloud says.

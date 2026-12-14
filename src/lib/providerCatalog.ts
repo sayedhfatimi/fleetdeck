@@ -320,3 +320,5 @@ export function getDefaultLocation(accountOrProvider: string): string {
 export function getDefaultServerType(accountOrProvider: string): string {
   return PROVIDER_SERVER_TYPES[accountOrProvider]?.[0]?.code ?? "cx22";
 }
+
+export type AccountOption = { id: string; label: string };

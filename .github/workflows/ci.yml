@@ -35,3 +35,54 @@ jobs:
           echo '{}' > src-tauri/resources/convex-push.json
           echo '<!doctype html>' > dist/index.html
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  # Saves, reads back, fingerprints and deletes every provider credential shape in
+  # the runner's real OS keyring (service dev.fleetdeck.app.test, never the app's).
+  keyring-os:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Linux Tauri and keyring dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libsecret-1-dev gnome-keyring dbus-x11 libsecret-tools
+      - name: Create placeholder sidecar and resource stubs for the runner's triple
+        shell: bash
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          sidecar="src-tauri/binaries/convex-local-backend-${triple}"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then sidecar="${sidecar}.exe"; fi
+          mkdir -p src-tauri/binaries src-tauri/resources dist
+          touch "$sidecar"
+          chmod +x "$sidecar"
+          echo '{}' > src-tauri/resources/convex-push.json
+          echo '<!doctype html>' > dist/index.html
+          echo "stub sidecar: $sidecar"
+      - name: Real keyring round-trip (Windows Credential Manager, macOS Keychain)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: cargo test --manifest-path src-tauri/Cargo.toml keyring_os_roundtrip -- --ignored
+      - name: Real keyring round-trip (Linux Secret Service, gnome-keyring)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/keyring-roundtrip.sh" <<'SCRIPT'
+          set -euo pipefail
+          # Create and unlock the login keyring with a throwaway password.
+          eval "$(printf 'fleetdeck-ci' | gnome-keyring-daemon --unlock --components=secrets)"
+          export GNOME_KEYRING_CONTROL
+          # keyring-rs only looks the default collection up; libsecret creates it on first store.
+          printf 'probe' | secret-tool store --label='fleetdeck ci probe' service dev.fleetdeck.app.test username ci-probe
+          secret-tool clear service dev.fleetdeck.app.test username ci-probe
+          cargo test --manifest-path src-tauri/Cargo.toml keyring_os_roundtrip -- --ignored
+          SCRIPT
+          dbus-run-session -- bash "$RUNNER_TEMP/keyring-roundtrip.sh"

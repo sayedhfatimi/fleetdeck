@@ -15,15 +15,19 @@ import {
   useRef,
   useState,
 } from "react";
+import { AdoptionResultToasts } from "@/components/adopt/AdoptionResultToasts";
 import { ParticleBackground } from "@/components/effects/ParticleBackground";
 import { AppShell, type NavSection } from "@/components/layout/AppShell";
 import { BrandLockup } from "@/components/ui/BrandLockup";
 import { Button } from "@/components/ui/Button";
 import { CommandPalette } from "@/components/ui/CommandPalette";
 import { Toast } from "@/components/ui/Toast";
+import { CredentialStatusProvider } from "@/hooks/useCredentialStatus";
 import { useFleetNotifications } from "@/hooks/useFleetNotifications";
+import { type Navigation, NavigationContext } from "@/hooks/useNavigation";
 import { useTheme } from "@/hooks/useTheme";
 import { formatMultiCurrencyTotals, parseFxRates } from "@/lib/currency";
+import { type ActivityRoute, DEFAULT_ACTIVITY_ROUTE } from "@/lib/navigation";
 import { notifyDesktop } from "@/lib/notifications";
 import {
   type BackendConfig,
@@ -52,6 +56,29 @@ function ConnectedWorkspace({
   useFleetNotifications();
   const [section, setSection] = useState<NavSection>("dashboard");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
+  const [activityRoute, setActivityRoute] = useState<ActivityRoute>(
+    DEFAULT_ACTIVITY_ROUTE,
+  );
+  // Opening a page from the menu keeps Activity's tab but drops any run it pointed at.
+  const goTo = useCallback((next: NavSection) => {
+    if (next === "activity") setActivityRoute((r) => ({ tab: r.tab }));
+    setSection(next);
+  }, []);
+  const navigation = useMemo<Navigation>(
+    () => ({
+      openActivity: (route) => {
+        setActivityRoute(route);
+        setSection("activity");
+      },
+      openSettings: (tab) => {
+        // Leaving from inside the launch slide-over: don't reopen it later.
+        setLaunchOpen(false);
+        setSettingsTab(tab);
+        setSection("settings");
+      },
+    }),
+    [],
+  );
   const [launchOpen, setLaunchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [reconciling, setReconciling] = useState(false);
@@ -214,84 +241,93 @@ function ConnectedWorkspace({
   }, [settings?.autoReconcileOnWake, handleReconcile]);
 
   return (
-    <>
-      <Toast isDark={isDark} />
-      <CommandPalette
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-        onNavigate={setSection}
-        onLaunch={() => {
-          setSection("instances");
-          setLaunchOpen(true);
-        }}
-        onReconcile={() => void handleReconcile("manual")}
-        onSyncCatalog={() => void syncCatalogNow()}
-        onThemeChange={setMode}
-      />
-      <AppShell
-        active={section}
-        onSelect={setSection}
-        themeMode={mode}
-        onThemeChange={setMode}
-        sandboxMode={settings?.sandboxMode ?? false}
-        lastReconciledAt={settings?.lastReconciledAt}
-        runningCount={burnRate?.runningServers ?? 0}
-        reconciling={reconciling}
-        onReconcile={() => void handleReconcile("manual")}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onOpenLaunch={() => {
-          setSection("instances");
-          setLaunchOpen(true);
-        }}
-        onExitSandbox={() => void updateDeckSettings({ sandboxMode: false })}
-        onOpenSandboxTools={() => {
-          setSettingsTab("desktop");
-          setSection("settings");
-        }}
-        availableUpdate={updateDismissed ? null : availableUpdate}
-        installingUpdate={installingUpdate}
-        onInstallUpdate={() => void handleInstallUpdate()}
-        onDismissUpdate={() => {
-          dismissedVersion.current = availableUpdate?.availableVersion ?? null;
-          setUpdateDismissed(true);
-        }}
-        backendReady={backendConfig.ready}
-      >
-        {section === "dashboard" && (
-          <DashboardPage
-            onNavigate={(next) => {
-              if (next === "settings") setSettingsTab("providers");
-              setSection(next);
-            }}
-            onOpenLaunch={() => {
-              setSection("instances");
-              setLaunchOpen(true);
-            }}
-            onReconcile={() => void handleReconcile("manual")}
-            reconciling={reconciling}
-          />
-        )}
-        {section === "instances" && (
-          <InstancesPage
-            launchOpen={launchOpen}
-            onLaunchOpenChange={setLaunchOpen}
-          />
-        )}
-        {section === "regions" && <RegionsPage />}
-        {section === "infrastructure" && <InfrastructurePage />}
-        {section === "catalog" && <CatalogPage />}
-        {section === "usage" && <UsagePage />}
-        {section === "activity" && <ActivityPage />}
-        {section === "settings" && (
-          <SettingsPage
-            themeMode={mode}
-            onThemeChange={setMode}
-            backendConfig={backendConfig}
-            initialTab={settingsTab}
-          />
-        )}
-      </AppShell>
-    </>
+    <NavigationContext.Provider value={navigation}>
+      <CredentialStatusProvider>
+        <Toast isDark={isDark} />
+        <AdoptionResultToasts />
+        <CommandPalette
+          open={paletteOpen}
+          onOpenChange={setPaletteOpen}
+          onNavigate={goTo}
+          onLaunch={() => {
+            setSection("instances");
+            setLaunchOpen(true);
+          }}
+          onReconcile={() => void handleReconcile("manual")}
+          onSyncCatalog={() => void syncCatalogNow()}
+          onThemeChange={setMode}
+        />
+        <AppShell
+          active={section}
+          onSelect={goTo}
+          themeMode={mode}
+          onThemeChange={setMode}
+          sandboxMode={settings?.sandboxMode ?? false}
+          lastReconciledAt={settings?.lastReconciledAt}
+          runningCount={burnRate?.runningServers ?? 0}
+          reconciling={reconciling}
+          onReconcile={() => void handleReconcile("manual")}
+          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenLaunch={() => {
+            setSection("instances");
+            setLaunchOpen(true);
+          }}
+          onExitSandbox={() => void updateDeckSettings({ sandboxMode: false })}
+          onOpenSandboxTools={() => {
+            setSettingsTab("desktop");
+            setSection("settings");
+          }}
+          availableUpdate={updateDismissed ? null : availableUpdate}
+          installingUpdate={installingUpdate}
+          onInstallUpdate={() => void handleInstallUpdate()}
+          onDismissUpdate={() => {
+            dismissedVersion.current =
+              availableUpdate?.availableVersion ?? null;
+            setUpdateDismissed(true);
+          }}
+          backendReady={backendConfig.ready}
+        >
+          {section === "dashboard" && (
+            <DashboardPage
+              onNavigate={(next) => {
+                if (next === "settings") setSettingsTab("providers");
+                goTo(next);
+              }}
+              onOpenLaunch={() => {
+                setSection("instances");
+                setLaunchOpen(true);
+              }}
+              onReconcile={() => void handleReconcile("manual")}
+              reconciling={reconciling}
+            />
+          )}
+          {section === "instances" && (
+            <InstancesPage
+              launchOpen={launchOpen}
+              onLaunchOpenChange={setLaunchOpen}
+            />
+          )}
+          {section === "regions" && <RegionsPage />}
+          {section === "infrastructure" && <InfrastructurePage />}
+          {section === "catalog" && <CatalogPage />}
+          {section === "usage" && <UsagePage />}
+          {section === "activity" && (
+            <ActivityPage
+              route={activityRoute}
+              onRouteChange={setActivityRoute}
+            />
+          )}
+          {section === "settings" && (
+            <SettingsPage
+              themeMode={mode}
+              onThemeChange={setMode}
+              backendConfig={backendConfig}
+              initialTab={settingsTab}
+            />
+          )}
+        </AppShell>
+      </CredentialStatusProvider>
+    </NavigationContext.Provider>
   );
 }
 
