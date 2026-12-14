@@ -1,19 +1,13 @@
 use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use thiserror::Error;
 
 const KEYRING_SERVICE: &str = "dev.fleetdeck.app";
 
-pub const SUPPORTED_ACCOUNTS: [&str; 6] = [
-    "hetzner",
-    "aws",
-    "gcp",
-    "vultr",
-    "linode",
-    "digitalocean",
-];
+pub const SUPPORTED_ACCOUNTS: [&str; 6] =
+    ["hetzner", "aws", "gcp", "vultr", "linode", "digitalocean"];
 
 #[derive(Debug, Error)]
 pub enum KeyringError {
@@ -23,6 +17,93 @@ pub enum KeyringError {
     Backend(String),
     #[error("serialization error: {0}")]
     Serde(#[from] serde_json::Error),
+    #[error("stored credential is unreadable: {0}")]
+    Corrupt(String),
+}
+
+/// Longest value written to one keyring entry, in UTF-16 units: under keyring's
+/// Windows limit of 1,280 (`CRED_MAX_CREDENTIAL_BLOB_SIZE` 2,560 bytes as UTF-16).
+const CHUNK_MAX_UTF16_UNITS: usize = 1000;
+const CHUNKED_HEADER_PREFIX: &str = "fleetdeck-chunked:v1:";
+
+fn provider_key(account: &str) -> String {
+    format!("provider:{account}")
+}
+
+fn chunk_key(account: &str, generation: &str, index: usize) -> String {
+    format!("provider:{account}:{generation}:{index}")
+}
+
+fn utf16_len(value: &str) -> usize {
+    value.encode_utf16().count()
+}
+
+fn new_generation() -> String {
+    let mut raw = [0u8; 8];
+    rand::fill(&mut raw);
+    hex::encode(raw)
+}
+
+/// Splits `value` into pieces of at most `max_units` UTF-16 units, on `char`
+/// boundaries so a surrogate pair is never split.
+fn split_utf16_chunks(value: &str, max_units: usize) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut units = 0;
+    for (offset, ch) in value.char_indices() {
+        let width = ch.len_utf16();
+        if units + width > max_units {
+            chunks.push(&value[start..offset]);
+            start = offset;
+            units = 0;
+        }
+        units += width;
+    }
+    if start < value.len() {
+        chunks.push(&value[start..]);
+    }
+    chunks
+}
+
+/// `fleetdeck-chunked:v1:<generation>:<count>:<total UTF-16 length>`
+struct ChunkedHeader {
+    generation: String,
+    count: usize,
+    total: usize,
+}
+
+impl ChunkedHeader {
+    /// `None` when `raw` is not a header (a legacy JSON entry); an error when it
+    /// claims to be one but is malformed.
+    fn parse(raw: &str) -> Option<Result<Self, KeyringError>> {
+        let rest = raw.strip_prefix(CHUNKED_HEADER_PREFIX)?;
+        let malformed = || KeyringError::Corrupt("malformed chunked credential header".to_string());
+        let parts: Vec<&str> = rest.split(':').collect();
+        let [generation, count, total] = parts.as_slice() else {
+            return Some(Err(malformed()));
+        };
+        if generation.is_empty() || !generation.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(Err(malformed()));
+        }
+        let (Ok(count), Ok(total)) = (count.parse::<usize>(), total.parse::<usize>()) else {
+            return Some(Err(malformed()));
+        };
+        if count == 0 {
+            return Some(Err(malformed()));
+        }
+        Some(Ok(Self {
+            generation: (*generation).to_string(),
+            count,
+            total,
+        }))
+    }
+
+    fn encode(&self) -> String {
+        format!(
+            "{CHUNKED_HEADER_PREFIX}{}:{}:{}",
+            self.generation, self.count, self.total
+        )
+    }
 }
 
 /// Mirrors `@sayedhfatimi/convex-fleet`'s `ProviderCredentials` union.
@@ -99,16 +180,87 @@ pub struct CredentialStatus {
     pub fingerprint: Option<String>,
 }
 
+/// Where secrets are persisted: one string value per key, under one service.
+/// `get` returns `Ok(None)` and `delete` returns `Ok(())` for a missing key.
+pub trait SecretBackend: Send + Sync {
+    fn get(&self, key: &str) -> Result<Option<String>, KeyringError>;
+    fn set(&self, key: &str, value: &str) -> Result<(), KeyringError>;
+    fn delete(&self, key: &str) -> Result<(), KeyringError>;
+}
+
+/// The host OS keyring (macOS Keychain, Windows Credential Manager,
+/// Linux Secret Service) through the `keyring` crate.
+pub struct OsBackend {
+    service: String,
+}
+
+impl OsBackend {
+    pub fn new(service: impl Into<String>) -> Self {
+        Self {
+            service: service.into(),
+        }
+    }
+
+    fn entry(&self, key: &str) -> Result<Entry, KeyringError> {
+        Entry::new(&self.service, key).map_err(|e| KeyringError::Backend(e.to_string()))
+    }
+}
+
+impl Default for OsBackend {
+    fn default() -> Self {
+        Self::new(KEYRING_SERVICE)
+    }
+}
+
+impl SecretBackend for OsBackend {
+    fn get(&self, key: &str) -> Result<Option<String>, KeyringError> {
+        match self.entry(key)?.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(KeyringError::Backend(e.to_string())),
+        }
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), KeyringError> {
+        self.entry(key)?
+            .set_password(value)
+            .map_err(|e| KeyringError::Backend(e.to_string()))
+    }
+
+    fn delete(&self, key: &str) -> Result<(), KeyringError> {
+        match self.entry(key)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(KeyringError::Backend(e.to_string())),
+        }
+    }
+}
+
 /// Thread-safe OS Keyring wrapper with an in-memory unlocked session cache
 /// so macOS Keychain / Linux Secret Service don't prompt on every provider call.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct KeyringStore {
+    backend: Arc<dyn SecretBackend>,
     cache: Arc<RwLock<HashMap<String, Option<ProviderCredentials>>>>,
+    storage_lock: Arc<Mutex<()>>,
+}
+
+impl Default for KeyringStore {
+    fn default() -> Self {
+        Self::with_backend(Arc::new(OsBackend::default()))
+    }
 }
 
 impl KeyringStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_backend(backend: Arc<dyn SecretBackend>) -> Self {
+        Self {
+            backend,
+            cache: Arc::new(RwLock::new(HashMap::new())),
+            storage_lock: Arc::new(Mutex::new(())),
+        }
     }
 
     fn validate_account(account: &str) -> Result<(), KeyringError> {
@@ -119,10 +271,10 @@ impl KeyringStore {
         }
     }
 
-    fn entry(key: &str) -> Result<Entry, KeyringError> {
-        Entry::new(KEYRING_SERVICE, key).map_err(|e| KeyringError::Backend(e.to_string()))
-    }
-
+    /// Saves a credential. Per the chunked-keyring-credentials decision, JSON of at
+    /// most `CHUNK_MAX_UTF16_UNITS` goes in `provider:<account>` as is; longer JSON is
+    /// written as chunks first and the header last, then the previous generation's
+    /// chunks are deleted, so a failed write leaves the previous credential readable.
     pub fn set_provider(
         &self,
         account: &str,
@@ -130,10 +282,54 @@ impl KeyringStore {
     ) -> Result<CredentialStatus, KeyringError> {
         Self::validate_account(account)?;
         let json = serde_json::to_string(&creds)?;
-        let entry = Self::entry(&format!("provider:{account}"))?;
-        entry
-            .set_password(&json)
-            .map_err(|e| KeyringError::Backend(e.to_string()))?;
+        let header_key = provider_key(account);
+        let _guard = self.lock_storage();
+
+        // An unreadable previous value only means its chunks (if any) can't be found
+        // to clean up; it must not block replacing it.
+        let previous = self
+            .backend
+            .get(&header_key)
+            .ok()
+            .flatten()
+            .and_then(|raw| ChunkedHeader::parse(&raw))
+            .and_then(Result::ok);
+
+        if utf16_len(&json) <= CHUNK_MAX_UTF16_UNITS {
+            self.backend.set(&header_key, &json)?;
+        } else {
+            let generation = loop {
+                let candidate = new_generation();
+                if previous.as_ref().map(|p| &p.generation) != Some(&candidate) {
+                    break candidate;
+                }
+            };
+            let chunks = split_utf16_chunks(&json, CHUNK_MAX_UTF16_UNITS);
+            for (index, chunk) in chunks.iter().enumerate() {
+                if let Err(err) = self
+                    .backend
+                    .set(&chunk_key(account, &generation, index), chunk)
+                {
+                    self.delete_chunks_best_effort(account, &generation, index);
+                    return Err(err);
+                }
+            }
+            let header = ChunkedHeader {
+                generation: generation.clone(),
+                count: chunks.len(),
+                total: utf16_len(&json),
+            };
+            if let Err(err) = self.backend.set(&header_key, &header.encode()) {
+                self.delete_chunks_best_effort(account, &generation, chunks.len());
+                return Err(err);
+            }
+        }
+
+        // The new credential is in place; a chunk left behind here is an accepted
+        // orphan (see the decision's consequences), not a failed save.
+        if let Some(previous) = previous {
+            self.delete_chunks_best_effort(account, &previous.generation, previous.count);
+        }
 
         let fingerprint = creds.fingerprint();
         if let Ok(mut guard) = self.cache.write() {
@@ -147,19 +343,40 @@ impl KeyringStore {
         })
     }
 
+    /// Removes the chunks the header names, then the header.
     pub fn delete_provider(&self, account: &str) -> Result<(), KeyringError> {
         Self::validate_account(account)?;
-        let entry = Self::entry(&format!("provider:{account}"))?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(KeyringError::Backend(e.to_string())),
-        }
+        let header_key = provider_key(account);
+        let _guard = self.lock_storage();
+        let result = (|| {
+            // A read failure is returned (deleting only the header would orphan
+            // chunks holding secret material); a malformed header still lets the
+            // header itself be deleted.
+            let header = self
+                .backend
+                .get(&header_key)?
+                .and_then(|raw| ChunkedHeader::parse(&raw))
+                .and_then(Result::ok);
+            if let Some(header) = header {
+                for index in 0..header.count {
+                    self.backend
+                        .delete(&chunk_key(account, &header.generation, index))?;
+                }
+            }
+            self.backend.delete(&header_key)
+        })();
         if let Ok(mut guard) = self.cache.write() {
-            guard.insert(account.to_string(), None);
+            match result {
+                Ok(()) => guard.insert(account.to_string(), None),
+                Err(_) => guard.remove(account),
+            };
         }
-        Ok(())
+        result
     }
 
+    /// Reads a credential, from the session cache when present. A chunked credential
+    /// with a missing chunk, a wrong length or a malformed header is an error, never
+    /// `Ok(None)`.
     pub fn get_provider(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
         Self::validate_account(account)?;
         if let Ok(guard) = self.cache.read() {
@@ -168,17 +385,63 @@ impl KeyringStore {
             }
         }
 
-        let entry = Self::entry(&format!("provider:{account}"))?;
-        let found = match entry.get_password() {
-            Ok(raw) => Some(serde_json::from_str::<ProviderCredentials>(&raw)?),
-            Err(keyring::Error::NoEntry) => None,
-            Err(e) => return Err(KeyringError::Backend(e.to_string())),
-        };
+        let _guard = self.lock_storage();
+        let found = self.read_provider(account)?;
 
         if let Ok(mut guard) = self.cache.write() {
             guard.insert(account.to_string(), found.clone());
         }
         Ok(found)
+    }
+
+    fn read_provider(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
+        let Some(raw) = self.backend.get(&provider_key(account))? else {
+            return Ok(None);
+        };
+        let json = match ChunkedHeader::parse(&raw) {
+            None => raw,
+            Some(header) => {
+                let header = header?;
+                let mut json = String::new();
+                for index in 0..header.count {
+                    match self
+                        .backend
+                        .get(&chunk_key(account, &header.generation, index))?
+                    {
+                        Some(chunk) => json.push_str(&chunk),
+                        None => {
+                            return Err(KeyringError::Corrupt(format!(
+                                "chunk {index} of {} is missing",
+                                header.count
+                            )))
+                        }
+                    }
+                }
+                let length = utf16_len(&json);
+                if length != header.total {
+                    return Err(KeyringError::Corrupt(format!(
+                        "chunks hold {length} UTF-16 units, header says {}",
+                        header.total
+                    )));
+                }
+                json
+            }
+        };
+        Ok(Some(serde_json::from_str::<ProviderCredentials>(&json)?))
+    }
+
+    fn delete_chunks_best_effort(&self, account: &str, generation: &str, count: usize) {
+        for index in 0..count {
+            let _ = self.backend.delete(&chunk_key(account, generation, index));
+        }
+    }
+
+    /// Serialises multi-entry reads and writes so a reader never sees a header whose
+    /// chunks another thread is replacing.
+    fn lock_storage(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.storage_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn list_status(&self) -> Vec<CredentialStatus> {
@@ -200,20 +463,834 @@ impl KeyringStore {
     }
 
     /// Reads or creates an internal secret stored in the OS keyring (e.g., local Convex instance secret).
-    pub fn get_or_create_internal_secret(&self, key: &str, bytes_len: usize) -> Result<String, KeyringError> {
-        let entry = Self::entry(&format!("internal:{key}"))?;
-        match entry.get_password() {
-            Ok(existing) if !existing.is_empty() => Ok(existing),
-            Ok(_) | Err(keyring::Error::NoEntry) => {
+    pub fn get_or_create_internal_secret(
+        &self,
+        key: &str,
+        bytes_len: usize,
+    ) -> Result<String, KeyringError> {
+        let entry_key = format!("internal:{key}");
+        match self.backend.get(&entry_key)? {
+            Some(existing) if !existing.is_empty() => Ok(existing),
+            _ => {
                 let mut raw = vec![0u8; bytes_len];
                 rand::fill(raw.as_mut_slice());
                 let secret = hex::encode(raw);
-                entry
-                    .set_password(&secret)
-                    .map_err(|e| KeyringError::Backend(e.to_string()))?;
+                self.backend.set(&entry_key, &secret)?;
                 Ok(secret)
             }
-            Err(e) => Err(KeyringError::Backend(e.to_string())),
+        }
+    }
+}
+
+/// Test doubles and fixtures shared by this module's tests and the secret broker's.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::{KeyringError, ProviderCredentials, SecretBackend};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    /// keyring 3.6.3 on Windows rejects a password whose UTF-16 encoding is longer
+    /// than `CRED_MAX_CREDENTIAL_BLOB_SIZE` (2,560 bytes): `encode_utf16().count() * 2 > 2560`.
+    pub(crate) const WINDOWS_MAX_UTF16_UNITS: usize = 1280;
+
+    /// In-memory backend with the Windows Credential Manager size limit, which can be
+    /// told to fail the n-th `set`.
+    #[derive(Default)]
+    pub(crate) struct MemoryBackend {
+        entries: Mutex<HashMap<String, String>>,
+        fail_set_in: Mutex<Option<usize>>,
+    }
+
+    impl MemoryBackend {
+        pub(crate) fn new() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+
+        /// The n-th `set` from now (1 = the next one) fails without writing.
+        pub(crate) fn fail_nth_set(&self, n: usize) {
+            assert!(n >= 1);
+            *self.fail_set_in.lock().unwrap() = Some(n);
+        }
+
+        pub(crate) fn raw(&self, key: &str) -> Option<String> {
+            self.entries.lock().unwrap().get(key).cloned()
+        }
+
+        /// Writes a value directly, bypassing the size limit and failure injection.
+        pub(crate) fn insert_raw(&self, key: &str, value: &str) {
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), value.to_string());
+        }
+
+        pub(crate) fn remove_raw(&self, key: &str) {
+            self.entries.lock().unwrap().remove(key);
+        }
+
+        pub(crate) fn keys(&self) -> Vec<String> {
+            let mut keys: Vec<String> = self.entries.lock().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        }
+    }
+
+    impl SecretBackend for MemoryBackend {
+        fn get(&self, key: &str) -> Result<Option<String>, KeyringError> {
+            Ok(self.raw(key))
+        }
+
+        fn set(&self, key: &str, value: &str) -> Result<(), KeyringError> {
+            {
+                let mut fail = self.fail_set_in.lock().unwrap();
+                match *fail {
+                    Some(1) => {
+                        *fail = None;
+                        return Err(KeyringError::Backend(format!(
+                            "injected failure writing {key}"
+                        )));
+                    }
+                    Some(n) => *fail = Some(n - 1),
+                    None => {}
+                }
+            }
+            if value.encode_utf16().count() > WINDOWS_MAX_UTF16_UNITS {
+                return Err(KeyringError::Backend(
+                    "Attribute 'password encoded as UTF-16' is longer than platform limit of 2560 chars"
+                        .to_string(),
+                ));
+            }
+            self.insert_raw(key, value);
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), KeyringError> {
+            self.remove_raw(key);
+            Ok(())
+        }
+    }
+
+    /// Deterministic filler from `alphabet` (a simple LCG; content only needs the right shape).
+    pub(crate) fn filler(len: usize, alphabet: &str, seed: u64) -> String {
+        let chars: Vec<char> = alphabet.chars().collect();
+        let mut state = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (0..len)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                chars[((state >> 33) as usize) % chars.len()]
+            })
+            .collect()
+    }
+
+    const ALNUM: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    const BASE64: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub(crate) const GCP_CLIENT_EMAIL: &str =
+        "fleetdeck-provisioner@fleetdeck-test-project.iam.gserviceaccount.com";
+
+    /// A service-account key file of the real shape with a 4096-bit RSA private key:
+    /// a PKCS#8 DER of about 2,375 bytes is 3,168 base64 characters in 64-character lines.
+    pub(crate) fn gcp_service_account_json() -> String {
+        let body = filler(3168, BASE64, 7);
+        let mut pem = String::from("-----BEGIN PRIVATE KEY-----\n");
+        for line in body.as_bytes().chunks(64) {
+            pem.push_str(std::str::from_utf8(line).unwrap());
+            pem.push('\n');
+        }
+        pem.push_str("-----END PRIVATE KEY-----\n");
+        let key = serde_json::json!({
+            "type": "service_account",
+            "project_id": "fleetdeck-test-project",
+            "private_key_id": filler(40, "0123456789abcdef", 11),
+            "private_key": pem,
+            "client_email": GCP_CLIENT_EMAIL,
+            "client_id": filler(21, "0123456789", 13),
+            "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "auth_provider_x509_cert_url": "https://www.googleapis.com/oauth2/v1/certs",
+            "client_x509_cert_url": format!(
+                "https://www.googleapis.com/robot/v1/metadata/x509/{}",
+                GCP_CLIENT_EMAIL.replace('@', "%40")
+            ),
+            "universe_domain": "googleapis.com",
+        });
+        serde_json::to_string_pretty(&key).unwrap()
+    }
+
+    pub(crate) struct Fixture {
+        pub(crate) label: &'static str,
+        pub(crate) account: &'static str,
+        pub(crate) creds: ProviderCredentials,
+        pub(crate) fingerprint: String,
+    }
+
+    fn token_fixture(label: &'static str, account: &'static str, seed: u64) -> Fixture {
+        let token = filler(128, ALNUM, seed);
+        let fingerprint = format!("{}••••{}", &token[..4], &token[124..]);
+        Fixture {
+            label,
+            account,
+            creds: ProviderCredentials::Token { token },
+            fingerprint,
+        }
+    }
+
+    fn aws_fixture(label: &'static str, session_token: Option<String>) -> Fixture {
+        let access_key_id = format!("AKIA{}", filler(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 3));
+        let fingerprint = format!("AKIA••••{}", &access_key_id[16..]);
+        Fixture {
+            label,
+            account: "aws",
+            creds: ProviderCredentials::AwsKeys {
+                access_key_id,
+                secret_access_key: filler(40, BASE64, 5),
+                session_token,
+            },
+            fingerprint,
+        }
+    }
+
+    /// Every credential shape FleetDeck accepts, at realistic maximum sizes.
+    pub(crate) fn all_fixtures() -> Vec<Fixture> {
+        vec![
+            token_fixture("hetzner token", "hetzner", 1),
+            token_fixture("vultr token", "vultr", 2),
+            token_fixture("linode token", "linode", 4),
+            token_fixture("digitalocean token", "digitalocean", 6),
+            aws_fixture("aws keys", None),
+            aws_fixture("aws keys with session token", Some(filler(2048, BASE64, 9))),
+            Fixture {
+                label: "gcp service account with projectId",
+                account: "gcp",
+                creds: ProviderCredentials::GcpServiceAccount {
+                    service_account_key: gcp_service_account_json(),
+                    project_id: Some("fleetdeck-test-project".to_string()),
+                },
+                fingerprint: "sa:fleetdeck-test-project".to_string(),
+            },
+            Fixture {
+                label: "gcp service account without projectId",
+                account: "gcp",
+                creds: ProviderCredentials::GcpServiceAccount {
+                    service_account_key: gcp_service_account_json(),
+                    project_id: None,
+                },
+                fingerprint: GCP_CLIENT_EMAIL.to_string(),
+            },
+            Fixture {
+                label: "gcp oauth access token",
+                account: "gcp",
+                creds: ProviderCredentials::GcpAccessToken {
+                    access_token: format!("ya29.{}", filler(2043, ALNUM, 15)),
+                    project_id: "fleetdeck-test-project".to_string(),
+                },
+                fingerprint: "oauth:fleetdeck-test-project".to_string(),
+            },
+        ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::*;
+    use super::*;
+
+    fn utf16_len(s: &str) -> usize {
+        s.encode_utf16().count()
+    }
+
+    #[test]
+    fn windows_limited_backend_rejects_the_0_1_1_single_entry_gcp_service_account() {
+        let sa = all_fixtures()
+            .into_iter()
+            .find(|f| f.label == "gcp service account without projectId")
+            .unwrap();
+        let ProviderCredentials::GcpServiceAccount {
+            service_account_key,
+            ..
+        } = &sa.creds
+        else {
+            panic!("fixture is not a service account");
+        };
+        let key: serde_json::Value = serde_json::from_str(service_account_key).unwrap();
+        let pem_len = key["private_key"].as_str().unwrap().len();
+        assert!(
+            (3200..3400).contains(&pem_len),
+            "4096-bit PEM is ~3,300 chars, got {pem_len}"
+        );
+
+        // 0.1.1 wrote the whole credential JSON to one `provider:<account>` entry.
+        let single_entry = serde_json::to_string(&sa.creds).unwrap();
+        assert!(utf16_len(&single_entry) > WINDOWS_MAX_UTF16_UNITS);
+        let backend = MemoryBackend::new();
+        let err = backend.set("provider:gcp", &single_entry).unwrap_err();
+        assert!(
+            err.to_string().contains("longer than platform limit"),
+            "{err}"
+        );
+        assert_eq!(backend.raw("provider:gcp"), None);
+    }
+
+    #[test]
+    fn memory_backend_models_the_windows_limit_exactly() {
+        let backend = MemoryBackend::new();
+        backend
+            .set("k", &"a".repeat(WINDOWS_MAX_UTF16_UNITS))
+            .expect("1,280 UTF-16 units fit");
+        assert!(backend
+            .set("k", &"a".repeat(WINDOWS_MAX_UTF16_UNITS + 1))
+            .is_err());
+        // A non-BMP char is two UTF-16 units.
+        let surrogates = "😀".repeat(WINDOWS_MAX_UTF16_UNITS / 2) + "a";
+        assert!(backend.set("k", &surrogates).is_err());
+    }
+
+    #[test]
+    fn memory_backend_fails_the_nth_set_once() {
+        let backend = MemoryBackend::new();
+        backend.fail_nth_set(2);
+        backend.set("a", "1").unwrap();
+        assert!(backend.set("b", "2").is_err());
+        backend.set("c", "3").unwrap();
+        assert_eq!(backend.keys(), vec!["a".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn small_token_round_trips_through_the_backend() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let fixture = all_fixtures().into_iter().next().unwrap();
+        let status = store
+            .set_provider(fixture.account, fixture.creds.clone())
+            .unwrap();
+        assert_eq!(
+            status.fingerprint.as_deref(),
+            Some(fixture.fingerprint.as_str())
+        );
+
+        let fresh = KeyringStore::with_backend(backend.clone());
+        let read = fresh.get_provider(fixture.account).unwrap().unwrap();
+        assert_eq!(read.fingerprint(), fixture.fingerprint);
+
+        fresh.delete_provider(fixture.account).unwrap();
+        assert!(backend.keys().is_empty());
+        assert!(KeyringStore::with_backend(backend)
+            .get_provider(fixture.account)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn internal_secret_is_created_once_in_the_backend() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let first = store
+            .get_or_create_internal_secret("convex_instance_secret", 32)
+            .unwrap();
+        assert_eq!(first.len(), 64);
+        assert_eq!(
+            backend.raw("internal:convex_instance_secret"),
+            Some(first.clone())
+        );
+        let second = KeyringStore::with_backend(backend)
+            .get_or_create_internal_secret("convex_instance_secret", 32)
+            .unwrap();
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn unsupported_account_is_rejected() {
+        let store = KeyringStore::with_backend(MemoryBackend::new());
+        assert!(matches!(
+            store.get_provider("azure"),
+            Err(KeyringError::UnsupportedAccount(_))
+        ));
+    }
+
+    // ---- Chunked storage (decision: chunked-keyring-credentials) ----
+
+    const HEADER_PREFIX: &str = "fleetdeck-chunked:v1:";
+
+    fn fixture(label: &str) -> Fixture {
+        all_fixtures()
+            .into_iter()
+            .find(|f| f.label == label)
+            .unwrap_or_else(|| panic!("no fixture {label}"))
+    }
+
+    fn json_of(creds: &ProviderCredentials) -> serde_json::Value {
+        serde_json::to_value(creds).unwrap()
+    }
+
+    /// Parses a header independently of the implementation: (generation, count, total).
+    fn parse_header(value: &str) -> (String, usize, usize) {
+        let rest = value
+            .strip_prefix(HEADER_PREFIX)
+            .unwrap_or_else(|| panic!("not a chunked header: {value}"));
+        let parts: Vec<&str> = rest.split(':').collect();
+        assert_eq!(parts.len(), 3, "header {value}");
+        assert!(!parts[0].is_empty() && parts[0].chars().all(|c| c.is_ascii_hexdigit()));
+        (
+            parts[0].to_string(),
+            parts[1].parse().unwrap(),
+            parts[2].parse().unwrap(),
+        )
+    }
+
+    fn chunk_keys(account: &str, generation: &str, count: usize) -> Vec<String> {
+        (0..count)
+            .map(|i| format!("provider:{account}:{generation}:{i}"))
+            .collect()
+    }
+
+    fn sa_with_project() -> Fixture {
+        fixture("gcp service account with projectId")
+    }
+
+    #[test]
+    fn every_fixture_round_trips_with_its_fingerprint() {
+        for f in all_fixtures() {
+            let backend = MemoryBackend::new();
+            let store = KeyringStore::with_backend(backend.clone());
+            let status = store
+                .set_provider(f.account, f.creds.clone())
+                .unwrap_or_else(|e| panic!("{}: set failed: {e}", f.label));
+            assert!(status.configured, "{}", f.label);
+            assert_eq!(
+                status.fingerprint.as_deref(),
+                Some(f.fingerprint.as_str()),
+                "{}",
+                f.label
+            );
+
+            // A fresh store bypasses the session cache and reads the backend.
+            let fresh = KeyringStore::with_backend(backend.clone());
+            let read = fresh
+                .get_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: get failed: {e}", f.label))
+                .unwrap_or_else(|| panic!("{}: not found", f.label));
+            assert_eq!(json_of(&read), json_of(&f.creds), "{}", f.label);
+            assert_eq!(read.fingerprint(), f.fingerprint, "{}", f.label);
+            let listed = fresh
+                .list_status()
+                .into_iter()
+                .find(|s| s.account == f.account)
+                .unwrap();
+            assert!(listed.configured, "{}", f.label);
+            assert_eq!(
+                listed.fingerprint.as_deref(),
+                Some(f.fingerprint.as_str()),
+                "{}",
+                f.label
+            );
+
+            fresh.delete_provider(f.account).unwrap();
+            assert!(
+                backend.keys().is_empty(),
+                "{}: left {:?}",
+                f.label,
+                backend.keys()
+            );
+            assert!(KeyringStore::with_backend(backend)
+                .get_provider(f.account)
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn small_credentials_are_stored_as_a_single_legacy_entry() {
+        let mut checked = Vec::new();
+        for f in all_fixtures() {
+            let json = serde_json::to_string(&f.creds).unwrap();
+            if utf16_len(&json) > 1000 {
+                continue;
+            }
+            checked.push(f.label);
+            let backend = MemoryBackend::new();
+            KeyringStore::with_backend(backend.clone())
+                .set_provider(f.account, f.creds.clone())
+                .unwrap();
+            let key = format!("provider:{}", f.account);
+            assert_eq!(backend.keys(), vec![key.clone()], "{}", f.label);
+            assert_eq!(backend.raw(&key), Some(json), "{}", f.label);
+        }
+        // The four provider tokens and AWS keys without a session token.
+        assert_eq!(checked.len(), 5, "{checked:?}");
+    }
+
+    #[test]
+    fn large_credentials_are_chunked_per_the_decision() {
+        let mut checked = Vec::new();
+        for f in all_fixtures() {
+            let json = serde_json::to_string(&f.creds).unwrap();
+            if utf16_len(&json) <= 1000 {
+                continue;
+            }
+            checked.push(f.label);
+            let backend = MemoryBackend::new();
+            KeyringStore::with_backend(backend.clone())
+                .set_provider(f.account, f.creds.clone())
+                .unwrap();
+            let header = backend.raw(&format!("provider:{}", f.account)).unwrap();
+            let (generation, count, total) = parse_header(&header);
+            assert_eq!(total, utf16_len(&json), "{}", f.label);
+            assert_eq!(count, utf16_len(&json).div_ceil(1000), "{}", f.label);
+            let keys = chunk_keys(f.account, &generation, count);
+            let mut joined = String::new();
+            for key in &keys {
+                let chunk = backend
+                    .raw(key)
+                    .unwrap_or_else(|| panic!("{}: missing {key}", f.label));
+                assert!(utf16_len(&chunk) <= 1000, "{}: {key} too long", f.label);
+                joined.push_str(&chunk);
+            }
+            assert_eq!(joined, json, "{}", f.label);
+            let mut expected = keys.clone();
+            expected.push(format!("provider:{}", f.account));
+            expected.sort();
+            assert_eq!(backend.keys(), expected, "{}", f.label);
+        }
+        // AWS with a session token, both GCP service accounts and the GCP OAuth token.
+        assert_eq!(checked.len(), 4, "{checked:?}");
+    }
+
+    #[test]
+    fn credentials_at_the_threshold_split_on_char_boundaries() {
+        // Exactly 1,000 units stays a single entry; 1,001 is chunked.
+        for (pad, chunked) in [(1000usize, false), (1001, true)] {
+            let overhead = utf16_len(r#"{"token":""}"#);
+            let creds = ProviderCredentials::Token {
+                token: "t".repeat(pad - overhead),
+            };
+            let backend = MemoryBackend::new();
+            KeyringStore::with_backend(backend.clone())
+                .set_provider("hetzner", creds)
+                .unwrap();
+            let header = backend.raw("provider:hetzner").unwrap();
+            assert_eq!(header.starts_with(HEADER_PREFIX), chunked, "{pad} units");
+        }
+
+        // A surrogate pair straddling the 1,000-unit boundary is never split:
+        // `{"token":"` is 10 units, so 989 `a`s put the first 😀 on units 999-1000
+        // and chunk 0 must end one unit early.
+        let token = format!("{}{}", "a".repeat(989), "😀".repeat(600));
+        let creds = ProviderCredentials::Token { token };
+        let backend = MemoryBackend::new();
+        KeyringStore::with_backend(backend.clone())
+            .set_provider("vultr", creds.clone())
+            .unwrap();
+        let (generation, count, total) = parse_header(&backend.raw("provider:vultr").unwrap());
+        assert_eq!(total, utf16_len(&serde_json::to_string(&creds).unwrap()));
+        let keys = chunk_keys("vultr", &generation, count);
+        let first = backend.raw(&keys[0]).unwrap();
+        assert_eq!(utf16_len(&first), 999);
+        assert!(first.ends_with('a'));
+        assert!(backend.raw(&keys[1]).unwrap().starts_with('😀'));
+        for key in &keys {
+            assert!(utf16_len(&backend.raw(key).unwrap()) <= 1000);
+        }
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("vultr")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&creds));
+    }
+
+    #[test]
+    fn split_never_breaks_a_surrogate_pair() {
+        assert_eq!(split_utf16_chunks("ab😀cd", 3), vec!["ab", "😀c", "d"]);
+        assert_eq!(split_utf16_chunks("😀😀", 2), vec!["😀", "😀"]);
+        assert_eq!(split_utf16_chunks("abc", 3), vec!["abc"]);
+        assert!(split_utf16_chunks("", 3).is_empty());
+    }
+
+    #[test]
+    fn legacy_single_entry_json_reads_back() {
+        for f in all_fixtures() {
+            // As 0.1.x wrote it (macOS and Linux accepted any size).
+            let backend = MemoryBackend::new();
+            backend.insert_raw(
+                &format!("provider:{}", f.account),
+                &serde_json::to_string(&f.creds).unwrap(),
+            );
+            let store = KeyringStore::with_backend(backend.clone());
+            let read = store.get_provider(f.account).unwrap().unwrap();
+            assert_eq!(json_of(&read), json_of(&f.creds), "{}", f.label);
+            assert_eq!(read.fingerprint(), f.fingerprint, "{}", f.label);
+            store.delete_provider(f.account).unwrap();
+            assert!(backend.keys().is_empty(), "{}", f.label);
+        }
+    }
+
+    #[test]
+    fn overwriting_chunked_with_chunked_removes_the_old_generation() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        store.set_provider("gcp", sa_with_project().creds).unwrap();
+        let (old_gen, old_count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+
+        let oauth = fixture("gcp oauth access token");
+        store.set_provider("gcp", oauth.creds.clone()).unwrap();
+        let (new_gen, new_count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+        assert_ne!(old_gen, new_gen);
+        for key in chunk_keys("gcp", &old_gen, old_count) {
+            assert_eq!(backend.raw(&key), None, "old chunk {key} left behind");
+        }
+        let mut expected = chunk_keys("gcp", &new_gen, new_count);
+        expected.push("provider:gcp".to_string());
+        expected.sort();
+        assert_eq!(backend.keys(), expected);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&oauth.creds));
+    }
+
+    #[test]
+    fn overwriting_chunked_with_small_removes_all_chunks() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let session = fixture("aws keys with session token");
+        store.set_provider("aws", session.creds).unwrap();
+        assert!(backend.keys().len() > 1);
+
+        let plain = fixture("aws keys");
+        store.set_provider("aws", plain.creds.clone()).unwrap();
+        assert_eq!(backend.keys(), vec!["provider:aws".to_string()]);
+        assert_eq!(
+            backend.raw("provider:aws"),
+            Some(serde_json::to_string(&plain.creds).unwrap())
+        );
+    }
+
+    #[test]
+    fn a_failed_chunked_write_keeps_the_previous_credential() {
+        let new = sa_with_project();
+        let new_json = serde_json::to_string(&new.creds).unwrap();
+        let new_count = utf16_len(&new_json).div_ceil(1000);
+        // Previous credential: legacy single entry, or chunked.
+        for previous in [fixture("gcp oauth access token"), {
+            let mut small = fixture("gcp oauth access token");
+            small.creds = ProviderCredentials::GcpAccessToken {
+                access_token: "ya29.short".to_string(),
+                project_id: "p".to_string(),
+            };
+            small.fingerprint = "oauth:p".to_string();
+            small
+        }] {
+            // Fail on the first chunk, a middle chunk, the last chunk and the header.
+            for fail_at in [1, 2, new_count, new_count + 1] {
+                let backend = MemoryBackend::new();
+                let store = KeyringStore::with_backend(backend.clone());
+                store.set_provider("gcp", previous.creds.clone()).unwrap();
+                let before = backend.keys();
+
+                backend.fail_nth_set(fail_at);
+                assert!(
+                    store.set_provider("gcp", new.creds.clone()).is_err(),
+                    "write failing at set {fail_at} must report an error"
+                );
+                // The previous credential is still what the keyring holds, and the
+                // failed write left no chunks behind.
+                assert_eq!(backend.keys(), before, "fail at set {fail_at}");
+                let read = KeyringStore::with_backend(backend.clone())
+                    .get_provider("gcp")
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    json_of(&read),
+                    json_of(&previous.creds),
+                    "fail at set {fail_at}"
+                );
+                // And the session cache didn't take the failed value either.
+                let cached = store.get_provider("gcp").unwrap().unwrap();
+                assert_eq!(json_of(&cached), json_of(&previous.creds));
+            }
+        }
+    }
+
+    fn stored_chunked_gcp() -> (Arc<MemoryBackend>, String, usize) {
+        let backend = MemoryBackend::new();
+        KeyringStore::with_backend(backend.clone())
+            .set_provider("gcp", sa_with_project().creds)
+            .unwrap();
+        let (generation, count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+        (backend, generation, count)
+    }
+
+    #[test]
+    fn a_missing_chunk_is_an_error_not_none() {
+        let (backend, generation, count) = stored_chunked_gcp();
+        backend.remove_raw(&format!("provider:gcp:{generation}:{}", count - 1));
+        let store = KeyringStore::with_backend(backend);
+        let err = store.get_provider("gcp").unwrap_err();
+        assert!(matches!(err, KeyringError::Corrupt(_)), "{err}");
+        // Settings keeps showing an unreadable credential as not configured.
+        let status = store
+            .list_status()
+            .into_iter()
+            .find(|s| s.account == "gcp")
+            .unwrap();
+        assert!(!status.configured);
+    }
+
+    #[test]
+    fn a_length_mismatch_is_an_error() {
+        let (backend, generation, count) = stored_chunked_gcp();
+        let header = backend.raw("provider:gcp").unwrap();
+        let (_, _, total) = parse_header(&header);
+        backend.insert_raw(
+            "provider:gcp",
+            &format!("{HEADER_PREFIX}{generation}:{count}:{}", total + 1),
+        );
+        let err = KeyringStore::with_backend(backend.clone())
+            .get_provider("gcp")
+            .unwrap_err();
+        assert!(matches!(err, KeyringError::Corrupt(_)), "{err}");
+
+        // A truncated chunk is caught the same way.
+        backend.insert_raw("provider:gcp", &header);
+        let first = format!("provider:gcp:{generation}:0");
+        let mut chunk = backend.raw(&first).unwrap();
+        chunk.pop();
+        backend.insert_raw(&first, &chunk);
+        let err = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap_err();
+        assert!(matches!(err, KeyringError::Corrupt(_)), "{err}");
+    }
+
+    #[test]
+    fn a_malformed_header_is_an_error() {
+        for header in [
+            "fleetdeck-chunked:v1:",
+            "fleetdeck-chunked:v1:abc:x:10",
+            "fleetdeck-chunked:v1:abc:0:0",
+            "fleetdeck-chunked:v1::1:10",
+            "fleetdeck-chunked:v1:zz:1:10",
+            "fleetdeck-chunked:v1:abc:1:10:extra",
+        ] {
+            let backend = MemoryBackend::new();
+            backend.insert_raw("provider:gcp", header);
+            let err = KeyringStore::with_backend(backend.clone())
+                .get_provider("gcp")
+                .unwrap_err();
+            assert!(matches!(err, KeyringError::Corrupt(_)), "{header}: {err}");
+            // It can still be deleted or overwritten.
+            KeyringStore::with_backend(backend.clone())
+                .delete_provider("gcp")
+                .unwrap();
+            assert!(backend.keys().is_empty(), "{header}");
+        }
+    }
+
+    #[test]
+    fn delete_removes_the_header_and_every_chunk() {
+        let (backend, _, _) = stored_chunked_gcp();
+        assert!(backend.keys().len() > 1);
+        let store = KeyringStore::with_backend(backend.clone());
+        store.delete_provider("gcp").unwrap();
+        assert!(backend.keys().is_empty(), "left {:?}", backend.keys());
+        assert!(store.get_provider("gcp").unwrap().is_none());
+        // Deleting again is fine.
+        store.delete_provider("gcp").unwrap();
+    }
+
+    #[test]
+    fn the_session_cache_serves_reads_without_the_backend() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let sa = sa_with_project();
+        store.set_provider("gcp", sa.creds.clone()).unwrap();
+        for key in backend.keys() {
+            backend.remove_raw(&key);
+        }
+        let cached = store.get_provider("gcp").unwrap().unwrap();
+        assert_eq!(json_of(&cached), json_of(&sa.creds));
+
+        // A first read populates the cache too.
+        let (backend, _, _) = stored_chunked_gcp();
+        let reader = KeyringStore::with_backend(backend.clone());
+        reader.get_provider("gcp").unwrap().unwrap();
+        for key in backend.keys() {
+            backend.remove_raw(&key);
+        }
+        assert!(reader.get_provider("gcp").unwrap().is_some());
+
+        // Delete caches the absence.
+        reader.delete_provider("gcp").unwrap();
+        backend.insert_raw("provider:gcp", &serde_json::to_string(&sa.creds).unwrap());
+        assert!(reader.get_provider("gcp").unwrap().is_none());
+    }
+
+    /// Service name for tests against the real OS keyring, so running them can never
+    /// touch the owner's `dev.fleetdeck.app` credentials.
+    const OS_TEST_SERVICE: &str = "dev.fleetdeck.app.test";
+
+    /// Saves, reads back, fingerprints and deletes every credential shape in the real
+    /// OS keyring. Run with
+    /// `cargo test --manifest-path src-tauri/Cargo.toml keyring_os_roundtrip -- --ignored`.
+    #[test]
+    #[ignore = "uses the real OS keyring (service dev.fleetdeck.app.test)"]
+    fn keyring_os_roundtrip_all_credentials() {
+        assert_ne!(OS_TEST_SERVICE, KEYRING_SERVICE);
+        let backend: Arc<OsBackend> = Arc::new(OsBackend::new(OS_TEST_SERVICE));
+        for f in all_fixtures() {
+            let header_key = format!("provider:{}", f.account);
+            // Leftovers from an interrupted run.
+            KeyringStore::with_backend(backend.clone())
+                .delete_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: cleanup failed: {e}", f.label));
+
+            let status = KeyringStore::with_backend(backend.clone())
+                .set_provider(f.account, f.creds.clone())
+                .unwrap_or_else(|e| panic!("{}: save failed: {e}", f.label));
+            assert_eq!(
+                status.fingerprint.as_deref(),
+                Some(f.fingerprint.as_str()),
+                "{}",
+                f.label
+            );
+
+            // A fresh store bypasses the session cache.
+            let read = KeyringStore::with_backend(backend.clone())
+                .get_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: read failed: {e}", f.label))
+                .unwrap_or_else(|| panic!("{}: not found after save", f.label));
+            assert_eq!(json_of(&read), json_of(&f.creds), "{}", f.label);
+            assert_eq!(read.fingerprint(), f.fingerprint, "{}", f.label);
+
+            let header = backend.get(&header_key).unwrap().unwrap();
+            let json = serde_json::to_string(&f.creds).unwrap();
+            let chunks = if utf16_len(&json) > 1000 {
+                let (generation, count, _) = parse_header(&header);
+                chunk_keys(f.account, &generation, count)
+            } else {
+                assert_eq!(header, json, "{}", f.label);
+                Vec::new()
+            };
+
+            KeyringStore::with_backend(backend.clone())
+                .delete_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: delete failed: {e}", f.label));
+            assert!(
+                KeyringStore::with_backend(backend.clone())
+                    .get_provider(f.account)
+                    .unwrap()
+                    .is_none(),
+                "{}: still readable after delete",
+                f.label
+            );
+            assert_eq!(backend.get(&header_key).unwrap(), None, "{}", f.label);
+            for key in chunks {
+                assert_eq!(backend.get(&key).unwrap(), None, "{}: {key} left", f.label);
+            }
         }
     }
 }
