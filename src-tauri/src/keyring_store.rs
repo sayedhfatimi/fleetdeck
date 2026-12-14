@@ -88,7 +88,13 @@ impl ChunkedHeader {
         let (Ok(count), Ok(total)) = (count.parse::<usize>(), total.parse::<usize>()) else {
             return Some(Err(malformed()));
         };
-        if count == 0 {
+        // Each chunk holds 1 to CHUNK_MAX_UTF16_UNITS units, so a header outside these
+        // bounds is corrupt; this also keeps a corrupt count from driving a huge
+        // read or delete loop.
+        let fits = count
+            .checked_mul(CHUNK_MAX_UTF16_UNITS)
+            .is_none_or(|capacity| total <= capacity);
+        if count == 0 || count > total || !fits {
             return Some(Err(malformed()));
         }
         Some(Ok(Self {
@@ -487,6 +493,8 @@ impl KeyringStore {
 pub(crate) mod test_support {
     use super::{KeyringError, ProviderCredentials, SecretBackend};
     use std::collections::HashMap;
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     /// keyring 3.6.3 on Windows rejects a password whose UTF-16 encoding is longer
@@ -494,11 +502,14 @@ pub(crate) mod test_support {
     pub(crate) const WINDOWS_MAX_UTF16_UNITS: usize = 1280;
 
     /// In-memory backend with the Windows Credential Manager size limit, which can be
-    /// told to fail the n-th `set`.
+    /// told to fail the n-th `set` (before or after writing) and to fail reads of a key.
     #[derive(Default)]
     pub(crate) struct MemoryBackend {
         entries: Mutex<HashMap<String, String>>,
-        fail_set_in: Mutex<Option<usize>>,
+        /// (sets left until the failing one, whether that set writes before failing)
+        fail_set_in: Mutex<Option<(usize, bool)>>,
+        failing_gets: Mutex<HashSet<String>>,
+        delete_calls: AtomicUsize,
     }
 
     impl MemoryBackend {
@@ -509,7 +520,11 @@ pub(crate) mod test_support {
         /// The n-th `set` from now (1 = the next one) fails without writing.
         pub(crate) fn fail_nth_set(&self, n: usize) {
             assert!(n >= 1);
-            *self.fail_set_in.lock().unwrap() = Some(n);
+            *self.fail_set_in.lock().unwrap() = Some((n, false));
+        }
+
+        pub(crate) fn delete_calls(&self) -> usize {
+            self.delete_calls.load(Ordering::SeqCst)
         }
 
         pub(crate) fn raw(&self, key: &str) -> Option<String> {
@@ -537,6 +552,11 @@ pub(crate) mod test_support {
 
     impl SecretBackend for MemoryBackend {
         fn get(&self, key: &str) -> Result<Option<String>, KeyringError> {
+            if self.failing_gets.lock().unwrap().contains(key) {
+                return Err(KeyringError::Backend(format!(
+                    "injected failure reading {key}"
+                )));
+            }
             Ok(self.raw(key))
         }
 
@@ -544,13 +564,16 @@ pub(crate) mod test_support {
             {
                 let mut fail = self.fail_set_in.lock().unwrap();
                 match *fail {
-                    Some(1) => {
+                    Some((1, writes)) => {
                         *fail = None;
+                        if writes {
+                            self.insert_raw(key, value);
+                        }
                         return Err(KeyringError::Backend(format!(
                             "injected failure writing {key}"
                         )));
                     }
-                    Some(n) => *fail = Some(n - 1),
+                    Some((n, writes)) => *fail = Some((n - 1, writes)),
                     None => {}
                 }
             }
@@ -565,6 +588,7 @@ pub(crate) mod test_support {
         }
 
         fn delete(&self, key: &str) -> Result<(), KeyringError> {
+            self.delete_calls.fetch_add(1, Ordering::SeqCst);
             self.remove_raw(key);
             Ok(())
         }
@@ -1175,6 +1199,12 @@ mod tests {
             "fleetdeck-chunked:v1::1:10",
             "fleetdeck-chunked:v1:zz:1:10",
             "fleetdeck-chunked:v1:abc:1:10:extra",
+            // More chunks than units, or more units than the chunks can hold.
+            "fleetdeck-chunked:v1:abc:5:4",
+            "fleetdeck-chunked:v1:abc:4000000000:3900",
+            "fleetdeck-chunked:v1:abc:1:1001",
+            "fleetdeck-chunked:v1:abc:3:3001",
+            "fleetdeck-chunked:v1:abc:18446744073709551615:3900",
         ] {
             let backend = MemoryBackend::new();
             backend.insert_raw("provider:gcp", header);
@@ -1182,11 +1212,25 @@ mod tests {
                 .get_provider("gcp")
                 .unwrap_err();
             assert!(matches!(err, KeyringError::Corrupt(_)), "{header}: {err}");
-            // It can still be deleted or overwritten.
+            // It can still be deleted (the header alone, no chunk loop) or overwritten.
             KeyringStore::with_backend(backend.clone())
                 .delete_provider("gcp")
                 .unwrap();
             assert!(backend.keys().is_empty(), "{header}");
+            assert_eq!(backend.delete_calls(), 1, "{header}");
+        }
+    }
+
+    #[test]
+    fn headers_at_the_count_bounds_parse() {
+        for (header, count, total) in [
+            ("fleetdeck-chunked:v1:abc:1:1", 1, 1),
+            ("fleetdeck-chunked:v1:abc:1:1000", 1, 1000),
+            ("fleetdeck-chunked:v1:abc:4:4", 4, 4),
+            ("fleetdeck-chunked:v1:abc:4:4000", 4, 4000),
+        ] {
+            let parsed = ChunkedHeader::parse(header).unwrap().unwrap();
+            assert_eq!((parsed.count, parsed.total), (count, total), "{header}");
         }
     }
 
