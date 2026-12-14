@@ -64,3 +64,25 @@ export function accountsState(
   if (accounts === undefined) return "loading";
   return accounts.length === 0 ? "none" : "ready";
 }
+
+/**
+ * The capabilities matrix rows for the configured accounts' providers. When
+ * the Hetzner row is there only because of the sandbox (Hetzner itself has
+ * no key), it is labelled as the sandbox so it doesn't read as configured.
+ */
+export function matrixRows<R extends { provider: string; label: string }>(
+  rows: readonly R[],
+  accounts: readonly AccountOption[],
+): R[] {
+  const providers = providersOf(accounts);
+  const sandboxOnly =
+    accounts.some((a) => a.id === "sandbox") &&
+    !accounts.some((a) => a.id === "hetzner");
+  return rows
+    .filter((row) => providers.has(row.provider))
+    .map((row) =>
+      sandboxOnly && row.provider === "hetzner"
+        ? { ...row, label: "Sandbox (simulates Hetzner)" }
+        : row,
+    );
+}

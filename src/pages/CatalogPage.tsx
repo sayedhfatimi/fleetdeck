@@ -11,7 +11,7 @@ import { NoProvidersState } from "@/components/ui/NoProvidersState";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge } from "@/components/ui/ResourceBadge";
 import { useAccountOptions } from "@/hooks/useCredentialStatus";
-import { onlyConfigured, providersOf } from "@/lib/accounts";
+import { matrixRows, onlyConfigured } from "@/lib/accounts";
 import {
   CATALOG_TABS,
   type CatalogTab,
@@ -49,12 +49,10 @@ export function CatalogPage() {
     () => onlyConfigured(catalog?.types ?? [], configured ?? []),
     [catalog, configured],
   );
-  const matrix = useMemo(() => {
-    const providers = providersOf(configured ?? []);
-    return (capabilitiesMatrix ?? []).filter((row) =>
-      providers.has(row.provider),
-    );
-  }, [capabilitiesMatrix, configured]);
+  const matrix = useMemo(
+    () => matrixRows(capabilitiesMatrix ?? [], configured ?? []),
+    [capabilitiesMatrix, configured],
+  );
 
   const filteredTypes = useMemo(() => {
     const q = search.trim().toLowerCase();
