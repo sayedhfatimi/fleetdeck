@@ -9,9 +9,11 @@
 ### Added
 
 - Adopting confirms itself: a toast when the run starts, and another with its result (what was adopted, that nothing matched, or why it failed), each with a link to the run under Activity. The run list there now shows each run's result.
+- "Drift reported" on a sweep explains itself: hover it for the counts per check, or click it for a list of what was reported and why, with a link to those events in the Live Event Stream.
 
 ### Changed
 
+- Activity & Sync is split into tabs: Sync & Reconciliation Runs, Resource Adoption Runs and Live Event Stream.
 - Adopting is split by what it adopts: Instances has "Adopt Instances" (servers), and Infrastructure has "Adopt Resources" (reserved IPs, firewalls, SSH keys and images).
 
 ## 0.1.1 — 2026-12-13

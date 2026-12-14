@@ -94,6 +94,94 @@ export function SlideOver({
 }
 
 /**
+ * Untitled UI React Aria centred modal (`ModalOverlay` + `Modal` + `Dialog`)
+ * with the same overlay, focus trapping and Escape/backdrop dismissal as
+ * `SlideOver`.
+ */
+export function ModalDialog({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  widthClass = "max-w-2xl",
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  children: ReactNode;
+  footer?: ReactNode;
+  widthClass?: string;
+}) {
+  return (
+    <ModalOverlay
+      isOpen={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onClose();
+      }}
+      isDismissable
+      className={({ isEntering, isExiting }) =>
+        cn(
+          "fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-[2px]",
+          isEntering &&
+            "animate-[fd-overlay-in_180ms_cubic-bezier(0.16,1,0.3,1)_both]",
+          isExiting && "animate-[fd-overlay-out_140ms_ease-in_both]",
+        )
+      }
+    >
+      <Modal
+        className={({ isEntering, isExiting }) =>
+          cn(
+            "flex max-h-[80vh] w-full flex-col overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-2xl outline-none will-change-transform",
+            widthClass,
+            isEntering &&
+              "animate-[fd-modal-in_200ms_cubic-bezier(0.16,1,0.3,1)_both]",
+            isExiting && "animate-[fd-modal-out_140ms_ease-in_both]",
+          )
+        }
+      >
+        <Dialog className="flex min-h-0 flex-col outline-none">
+          <div className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+            <div className="min-w-0">
+              <Heading
+                slot="title"
+                className="text-base font-semibold text-foreground"
+              >
+                {title}
+              </Heading>
+              {description && (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {description}
+                </p>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={onClose}
+              aria-label="Close"
+              className="size-8 p-0"
+            >
+              <XClose className="size-4" />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            {children}
+          </div>
+          {footer && (
+            <div className="flex items-center justify-between gap-3 border-t border-border bg-sidebar/80 px-6 py-4">
+              {footer}
+            </div>
+          )}
+        </Dialog>
+      </Modal>
+    </ModalOverlay>
+  );
+}
+
+/**
  * Subtle inline help-circle icon backed by official Untitled UI `Tooltip`
  * so dense explanations stay tucked into clean hover hints.
  */
