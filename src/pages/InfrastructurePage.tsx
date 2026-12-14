@@ -27,6 +27,7 @@ import {
   getDefaultLocation,
   getLocationOptions,
 } from "@/lib/providerCatalog";
+import { canCreateReservedIp } from "@/lib/reservedIp";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
 type InfraTab = "keys" | "firewalls" | "ips" | "images";
@@ -567,6 +568,12 @@ export function InfrastructurePage() {
                     />
                   </div>
                   <Button
+                    disabled={
+                      !canCreateReservedIp({
+                        account: ipAccount,
+                        location: ipLocation,
+                      })
+                    }
                     variant="primary"
                     className="w-full"
                     onClick={async () => {
