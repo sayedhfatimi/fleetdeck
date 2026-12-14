@@ -333,7 +333,9 @@ fn output_within(mut cmd: Command, limit: Duration) -> Result<Finished, String> 
             other => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                // The reader isn't joined: a grandchild may still hold the
+                // pipe open, so it is left to finish on its own (detached).
+                drop(reader);
                 return Err(match other {
                     Err(e) => e.to_string(),
                     _ => format!("timed out after {}s", limit.as_secs_f32()),
@@ -1322,6 +1324,20 @@ mod tests {
             Ok(false)
         );
         assert!(output_within(Command::new("no-such-program-fd"), Duration::from_secs(1)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_grandchild_holding_the_pipe_does_not_block_a_timeout() {
+        let started = std::time::Instant::now();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 4 & sleep 4"]);
+        assert!(output_within(cmd, Duration::from_millis(200)).is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            started.elapsed()
+        );
     }
 
     fn finished(code: i32, stdout: &str) -> Result<Finished, String> {
