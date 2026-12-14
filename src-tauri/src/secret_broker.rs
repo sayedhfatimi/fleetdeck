@@ -91,12 +91,17 @@ mod tests {
     use crate::keyring_store::test_support::{all_fixtures, MemoryBackend};
     use reqwest::StatusCode as HttpStatus;
 
+    /// Loopback requests must not go through a proxy from the environment.
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder().no_proxy().build().unwrap()
+    }
+
     async fn get(
         broker: &RunningBroker,
         account: &str,
         token: &str,
     ) -> (HttpStatus, Option<serde_json::Value>) {
-        let resp = reqwest::Client::new()
+        let resp = client()
             .get(format!("{}/credentials/{account}", broker.base_url))
             .bearer_auth(token)
             .send()
@@ -156,7 +161,17 @@ mod tests {
         let (status, _) = get(&broker, f.account, "not-the-launch-token").await;
         assert_eq!(status, HttpStatus::UNAUTHORIZED);
 
-        let resp = reqwest::Client::new()
+        // Same length as the real token, last character different.
+        let mut near = broker.launch_token.clone();
+        let last = if near.ends_with('0') { "1" } else { "0" };
+        near.replace_range(near.len() - 1.., last);
+        let (status, _) = get(&broker, f.account, &near).await;
+        assert_eq!(status, HttpStatus::UNAUTHORIZED);
+
+        let (status, _) = get(&broker, f.account, &broker.launch_token).await;
+        assert_eq!(status, HttpStatus::OK);
+
+        let resp = client()
             .get(format!("{}/credentials/{}", broker.base_url, f.account))
             .send()
             .await
