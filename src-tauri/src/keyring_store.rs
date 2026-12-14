@@ -312,7 +312,7 @@ impl KeyringStore {
             .and_then(Result::ok);
 
         if utf16_len(&json) <= CHUNK_MAX_UTF16_UNITS {
-            self.backend.set(&header_key, &json)?;
+            self.set_header(&header_key, &json)?;
         } else {
             let generation = loop {
                 let candidate = new_generation();
@@ -335,19 +335,11 @@ impl KeyringStore {
                 count: chunks.len(),
                 total: utf16_len(&json),
             };
-            let encoded = header.encode();
-            if let Err(err) = self.backend.set(&header_key, &encoded) {
-                // The write may have landed even though it reported an error (e.g. a
-                // lost D-Bus reply). If the stored header names the new generation,
-                // the save succeeded; deleting its chunks would destroy it.
-                let landed = matches!(
-                    self.backend.get(&header_key),
-                    Ok(Some(stored)) if stored == encoded
-                );
-                if !landed {
-                    self.delete_chunks_best_effort(account, &generation, chunks.len());
-                    return Err(err);
-                }
+            // If the header names the new generation, the save succeeded, even if
+            // the write reported an error; deleting its chunks would destroy it.
+            if let Err(err) = self.set_header(&header_key, &header.encode()) {
+                self.delete_chunks_best_effort(account, &generation, chunks.len());
+                return Err(err);
             }
         }
 
@@ -457,6 +449,19 @@ impl KeyringStore {
             }
         };
         Ok(Some(serde_json::from_str::<ProviderCredentials>(&json)?))
+    }
+
+    /// Writes `provider:<account>`. A write can land even though it reported an
+    /// error (e.g. a lost D-Bus reply), so on error the entry is re-read: if it now
+    /// holds `value`, the write succeeded.
+    fn set_header(&self, header_key: &str, value: &str) -> Result<(), KeyringError> {
+        match self.backend.set(header_key, value) {
+            Ok(()) => Ok(()),
+            Err(err) => match self.backend.get(header_key) {
+                Ok(Some(stored)) if stored == value => Ok(()),
+                _ => Err(err),
+            },
+        }
     }
 
     fn delete_chunks_best_effort(&self, account: &str, generation: &str, count: usize) {
@@ -1217,6 +1222,44 @@ mod tests {
         assert_eq!(json_of(&read), json_of(&new.creds));
         let cached = store.get_provider("gcp").unwrap().unwrap();
         assert_eq!(json_of(&cached), json_of(&new.creds));
+    }
+
+    #[test]
+    fn a_single_entry_write_that_lands_but_reports_an_error_is_a_save() {
+        let small = ProviderCredentials::GcpAccessToken {
+            access_token: "ya29.short".to_string(),
+            project_id: "p".to_string(),
+        };
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        store.set_provider("gcp", sa_with_project().creds).unwrap();
+
+        // The single entry is stored, then its reply is lost.
+        backend.fail_nth_set_after_writing(1);
+        let status = store
+            .set_provider("gcp", small.clone())
+            .expect("the entry landed, so the save succeeded");
+        assert_eq!(status.fingerprint.as_deref(), Some("oauth:p"));
+        // The previous generation's chunks are gone and the cache holds the new value.
+        assert_eq!(backend.keys(), vec!["provider:gcp".to_string()]);
+        let cached = store.get_provider("gcp").unwrap().unwrap();
+        assert_eq!(json_of(&cached), json_of(&small));
+
+        // A single-entry write that really failed is still an error and keeps the
+        // previous credential.
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let previous = sa_with_project();
+        store.set_provider("gcp", previous.creds.clone()).unwrap();
+        let before = backend.keys();
+        backend.fail_nth_set(1);
+        assert!(store.set_provider("gcp", small).is_err());
+        assert_eq!(backend.keys(), before);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&previous.creds));
     }
 
     fn stored_chunked_gcp() -> (Arc<MemoryBackend>, String, usize) {
