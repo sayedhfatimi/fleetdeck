@@ -420,15 +420,11 @@ impl KeyringStore {
         Self::validate_account(account)?;
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
-        // A malformed or unreadable header names no chunks.
-        let header = self
-            .backend
-            .get(&header_key)
-            .ok()
-            .flatten()
-            .and_then(|raw| ChunkedHeader::parse(&raw))
-            .and_then(Result::ok);
+        let (header, warning) = self.header_for_delete(account);
         let result = self.backend.delete(&header_key);
+        if let (Ok(()), Some(warning)) = (&result, warning) {
+            eprintln!("{warning}");
+        }
         if result.is_ok() {
             if let Some(header) = header {
                 self.delete_chunks_best_effort(account, &header.generation, header.count);
@@ -441,6 +437,28 @@ impl KeyringStore {
             };
         }
         result
+    }
+
+    /// The header a delete should clean up after, and a warning (key names only,
+    /// never values or backend error text) when it can't be read: a malformed or
+    /// unreadable header names no chunks, so any it named are left as orphans.
+    fn header_for_delete(&self, account: &str) -> (Option<ChunkedHeader>, Option<String>) {
+        let header_key = provider_key(account);
+        let unreadable = || {
+            Some(format!(
+                "FleetDeck keyring: couldn't read {header_key} before deleting it; any \
+                 chunks it named ({header_key}:<generation>:<n>) are left as orphans"
+            ))
+        };
+        match self.backend.get(&header_key) {
+            Err(_) => (None, unreadable()),
+            Ok(None) => (None, None),
+            Ok(Some(raw)) => match ChunkedHeader::parse(&raw) {
+                None => (None, None),
+                Some(Ok(header)) => (Some(header), None),
+                Some(Err(_)) => (None, unreadable()),
+            },
+        }
     }
 
     /// Reads a credential, from the session cache when present. A chunked credential
@@ -1526,6 +1544,41 @@ mod tests {
             assert_eq!(backend.keys(), left);
             assert!(store.get_provider("gcp").unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn an_unreadable_header_on_delete_warns_of_orphans_by_key_name() {
+        let (backend, _, _) = stored_chunked_gcp();
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_gets_of("provider:gcp");
+        let (header, warning) = store.header_for_delete("gcp");
+        assert!(header.is_none());
+        let warning = warning.expect("an unreadable header is reported");
+        assert!(warning.contains("provider:gcp"), "{warning}");
+        assert!(warning.contains("orphan"), "{warning}");
+        // Key names only: never the backend's error text.
+        assert!(!warning.contains("injected failure"), "{warning}");
+
+        let malformed = MemoryBackend::new();
+        malformed.insert_raw("provider:gcp", "fleetdeck-chunked:v1:zz:x:y");
+        let (header, warning) = KeyringStore::with_backend(malformed).header_for_delete("gcp");
+        assert!(header.is_none() && warning.is_some());
+    }
+
+    #[test]
+    fn a_readable_header_on_delete_warns_of_nothing() {
+        let (chunked, _, count) = stored_chunked_gcp();
+        let (header, warning) = KeyringStore::with_backend(chunked).header_for_delete("gcp");
+        assert_eq!(header.map(|h| h.count), Some(count));
+        assert!(warning.is_none());
+
+        let legacy = MemoryBackend::new();
+        legacy.insert_raw("provider:gcp", "{\"token\":\"x\"}");
+        let (header, warning) = KeyringStore::with_backend(legacy).header_for_delete("gcp");
+        assert!(header.is_none() && warning.is_none());
+        let (header, warning) =
+            KeyringStore::with_backend(MemoryBackend::new()).header_for_delete("gcp");
+        assert!(header.is_none() && warning.is_none());
     }
 
     #[test]
