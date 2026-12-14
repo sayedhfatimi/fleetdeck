@@ -277,11 +277,22 @@ fn parse_agent_listing(out: &str) -> Vec<String> {
 /// agent as unavailable.
 const AGENT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// The environment's Unicode variables (`std::env::vars` panics on any
+/// other). Variables that aren't Unicode are left to the child as they are:
+/// the AppImage fixes only look at Unicode ones.
+fn unicode_vars(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(String, String)> {
+    vars.into_iter()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
+}
+
 /// A console program run without a window (Windows), without stdin, and with
 /// the same AppImage environment fixes as the terminal, so it sees what the
 /// terminal's ssh will.
 fn quiet_command(program: &str) -> Command {
-    let vars: Vec<(String, String)> = std::env::vars().collect();
+    let vars = unicode_vars(std::env::vars_os());
     quiet_command_in(program, &vars)
 }
 
@@ -867,7 +878,7 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
             ("xterm", &["-e"]),
         ];
         let args = ssh_invocation(Quoting::Posix, &paths, &target);
-        let env: Vec<(String, String)> = std::env::vars().collect();
+        let env = unicode_vars(std::env::vars_os());
         let fixes = appimage_env_fixes(&env);
         for (bin, prefix) in terminals {
             let mut cmd = Command::new(bin);
@@ -1395,6 +1406,25 @@ mod tests {
         assert!(agent_listing_from(finished(2, "")).is_err());
         assert!(agent_listing_from(finished(1, "")).is_err());
         assert!(agent_listing_from(Err("timed out after 3s".to_string())).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_unicode_environment_variable_does_not_panic() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let vars = vec![
+            (OsString::from("HOME"), OsString::from("/home/u")),
+            (
+                OsString::from("ODD"),
+                OsString::from_vec(vec![0x66, 0xff, 0x6f]),
+            ),
+            (OsString::from_vec(vec![0xfe]), OsString::from("x")),
+        ];
+        assert_eq!(
+            unicode_vars(vars),
+            vec![("HOME".to_string(), "/home/u".to_string())]
+        );
     }
 
     #[test]
