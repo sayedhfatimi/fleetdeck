@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -407,50 +408,50 @@ fn parse_identity_agent(ssh_g: &str) -> AgentConfig {
 fn expand_agent_path(
     value: &str,
     home: Option<&Path>,
-    env: impl Fn(&str) -> Option<String>,
-) -> Option<String> {
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Option<OsString> {
     // The legacy form: a value starting with `$` (not `${`) names an
     // environment variable holding the socket path; ssh -G prints it raw.
     if let Some(name) = value.strip_prefix('$').filter(|n| !n.starts_with('{')) {
         return env(name);
     }
-    let home_str = || home.map(|h| h.display().to_string());
-    let mut out = String::new();
+    let mut out = OsString::new();
     let mut rest = value;
     if rest == "~" || rest.starts_with("~/") {
-        out.push_str(&home_str()?);
+        out.push(home?.as_os_str());
         rest = &rest[1..];
     }
     while let Some(i) = rest.find(['%', '$']) {
-        out.push_str(&rest[..i]);
+        out.push(&rest[..i]);
         let tail = &rest[i..];
         if let Some(after) = tail.strip_prefix("%d") {
-            out.push_str(&home_str()?);
+            out.push(home?.as_os_str());
             rest = after;
         } else if let Some(after) = tail.strip_prefix("%%") {
-            out.push('%');
+            out.push("%");
             rest = after;
         } else if let Some(after) = tail.strip_prefix("${") {
             let end = after.find('}')?;
-            out.push_str(&env(&after[..end])?);
+            out.push(env(&after[..end])?);
             rest = &after[end + 1..];
         } else {
-            out.push_str(&tail[..1]);
+            out.push(&tail[..1]);
             rest = &tail[1..];
         }
     }
-    out.push_str(rest);
+    out.push(rest);
     Some(out)
 }
 
 /// The agent socket ssh will use: its config's `IdentityAgent`, else
-/// `SSH_AUTH_SOCK`. `None` for no agent.
+/// `SSH_AUTH_SOCK`. `None` for no agent. Paths are `OsString`s, so a socket
+/// path that isn't UTF-8 still works.
 fn agent_socket(
     config: &AgentConfig,
-    env_sock: Option<String>,
+    env_sock: Option<OsString>,
     home: Option<&Path>,
-    env: impl Fn(&str) -> Option<String>,
-) -> Option<String> {
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Option<OsString> {
     match config {
         AgentConfig::Unset | AgentConfig::FromEnv => env_sock.filter(|s| !s.is_empty()),
         AgentConfig::Disabled => None,
@@ -493,9 +494,9 @@ fn agent_keys(target: &str) -> Result<Vec<String>, String> {
     let config = agent_config_from(output_within(ssh_g, AGENT_LOOKUP_TIMEOUT))?;
     let socket = agent_socket(
         &config,
-        std::env::var("SSH_AUTH_SOCK").ok(),
+        std::env::var_os("SSH_AUTH_SOCK"),
         dirs::home_dir().as_deref(),
-        |name| std::env::var(name).ok(),
+        |name: &str| std::env::var_os(name),
     );
     let mut ssh_add = quiet_command("ssh-add");
     ssh_add.arg("-L");
@@ -1329,23 +1330,24 @@ mod tests {
 
     #[test]
     fn agent_paths_expand_like_ssh() {
-        let env = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_string());
+        let env =
+            |name: &str| (name == "XDG_RUNTIME_DIR").then(|| OsString::from("/run/user/1000"));
         let home = Some(Path::new("/home/u"));
         assert_eq!(
             expand_agent_path("~/.1password/agent.sock", home, env),
-            Some("/home/u/.1password/agent.sock".to_string())
+            Some(OsString::from("/home/u/.1password/agent.sock"))
         );
         assert_eq!(
             expand_agent_path("%d/agent.sock", home, env),
-            Some("/home/u/agent.sock".to_string())
+            Some(OsString::from("/home/u/agent.sock"))
         );
         assert_eq!(
             expand_agent_path("${XDG_RUNTIME_DIR}/a.sock", home, env),
-            Some("/run/user/1000/a.sock".to_string())
+            Some(OsString::from("/run/user/1000/a.sock"))
         );
         assert_eq!(
             expand_agent_path("/tmp/100%%.sock", home, env),
-            Some("/tmp/100%.sock".to_string())
+            Some(OsString::from("/tmp/100%.sock"))
         );
         // An unset variable or an unknown home can't be expanded.
         assert_eq!(expand_agent_path("${NOPE}/a.sock", home, env), None);
@@ -1354,37 +1356,55 @@ mod tests {
 
     #[test]
     fn the_legacy_dollar_var_form_names_an_environment_variable() {
-        let env = |name: &str| (name == "MY_AGENT").then(|| "/run/my.sock".to_string());
+        let env = |name: &str| (name == "MY_AGENT").then(|| OsString::from("/run/my.sock"));
         let home = Some(Path::new("/home/u"));
         assert_eq!(
             expand_agent_path("$MY_AGENT", home, env),
-            Some("/run/my.sock".to_string())
+            Some(OsString::from("/run/my.sock"))
         );
         assert_eq!(expand_agent_path("$UNSET_AGENT", home, env), None);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_socket_paths_from_the_environment_still_work() {
+        use std::os::unix::ffi::OsStringExt;
+        let odd = OsString::from_vec(b"/run/\xff/agent.sock".to_vec());
+        let env = {
+            let odd = odd.clone();
+            move |name: &str| (name == "SOCK").then(|| odd.clone())
+        };
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(expand_agent_path("$SOCK", home, &env), Some(odd.clone()));
+        assert_eq!(expand_agent_path("${SOCK}", home, &env), Some(odd.clone()));
+        assert_eq!(
+            agent_socket(&AgentConfig::Unset, Some(odd.clone()), home, &env),
+            Some(odd)
+        );
+    }
+
     #[test]
     fn the_agent_socket_follows_ssh_config_then_the_environment() {
-        let env_sock = Some("/tmp/env.sock".to_string());
+        let env_sock = Some(OsString::from("/tmp/env.sock"));
         let home = Some(Path::new("/home/u"));
         let no_env = |_: &str| None;
-        let pick = |cfg: AgentConfig, env: Option<String>| agent_socket(&cfg, env, home, no_env);
+        let pick = |cfg: AgentConfig, env: Option<OsString>| agent_socket(&cfg, env, home, no_env);
         assert_eq!(
             pick(AgentConfig::Unset, env_sock.clone()),
-            Some("/tmp/env.sock".to_string())
+            Some(OsString::from("/tmp/env.sock"))
         );
         assert_eq!(pick(AgentConfig::Unset, None), None);
         assert_eq!(pick(AgentConfig::Disabled, env_sock.clone()), None);
         assert_eq!(
             pick(AgentConfig::FromEnv, env_sock.clone()),
-            Some("/tmp/env.sock".to_string())
+            Some(OsString::from("/tmp/env.sock"))
         );
         assert_eq!(
             pick(
                 AgentConfig::Socket("~/.1password/agent.sock".to_string()),
                 None
             ),
-            Some("/home/u/.1password/agent.sock".to_string())
+            Some(OsString::from("/home/u/.1password/agent.sock"))
         );
     }
 
