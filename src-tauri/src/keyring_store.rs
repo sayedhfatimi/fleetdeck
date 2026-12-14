@@ -359,18 +359,21 @@ impl KeyringStore {
         })
     }
 
-    /// Removes the chunks the header names, then the header.
+    /// Removes the chunks the header names, then the header. If the header can't be
+    /// read (e.g. a non-UTF-8 value, or a denied macOS Keychain prompt), the header
+    /// entry is still removed, as 0.1.x did without reading; any chunks it named are
+    /// then left as orphans. The delete succeeds once the header entry is gone.
     pub fn delete_provider(&self, account: &str) -> Result<(), KeyringError> {
         Self::validate_account(account)?;
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
         let result = (|| {
-            // A read failure is returned (deleting only the header would orphan
-            // chunks holding secret material); a malformed header still lets the
-            // header itself be deleted.
+            // A malformed header still lets the header itself be deleted.
             let header = self
                 .backend
-                .get(&header_key)?
+                .get(&header_key)
+                .ok()
+                .flatten()
                 .and_then(|raw| ChunkedHeader::parse(&raw))
                 .and_then(Result::ok);
             if let Some(header) = header {
@@ -538,6 +541,11 @@ pub(crate) mod test_support {
         pub(crate) fn fail_nth_set_after_writing(&self, n: usize) {
             assert!(n >= 1);
             *self.fail_set_in.lock().unwrap() = Some((n, true));
+        }
+
+        /// Every `get` of `key` fails (e.g. BadEncoding, or a denied macOS prompt).
+        pub(crate) fn fail_gets_of(&self, key: &str) {
+            self.failing_gets.lock().unwrap().insert(key.to_string());
         }
 
         pub(crate) fn delete_calls(&self) -> usize {
@@ -1287,6 +1295,35 @@ mod tests {
         ] {
             let parsed = ChunkedHeader::parse(header).unwrap().unwrap();
             assert_eq!((parsed.count, parsed.total), (count, total), "{header}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_entry_can_still_be_deleted() {
+        // Legacy or chunked: if the header can't be read, the header entry is still
+        // removed (as 0.1.x did, without reading) and the delete succeeds.
+        let legacy = MemoryBackend::new();
+        legacy.insert_raw(
+            "provider:gcp",
+            &serde_json::to_string(&sa_with_project().creds).unwrap(),
+        );
+        let (chunked, generation, count) = stored_chunked_gcp();
+        for (backend, left) in [
+            (legacy, Vec::new()),
+            (chunked, chunk_keys("gcp", &generation, count)),
+        ] {
+            let store = KeyringStore::with_backend(backend.clone());
+            backend.fail_gets_of("provider:gcp");
+            assert!(store.get_provider("gcp").is_err());
+            store
+                .delete_provider("gcp")
+                .expect("the header entry was removed");
+            assert_eq!(backend.raw("provider:gcp"), None);
+            // Chunks are deleted only when a header was read; these are orphans.
+            let mut left = left;
+            left.sort();
+            assert_eq!(backend.keys(), left);
+            assert!(store.get_provider("gcp").unwrap().is_none());
         }
     }
 
