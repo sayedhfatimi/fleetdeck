@@ -78,12 +78,32 @@ fn linux_terminal_argv(prefix: &[&str], ssh_args: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Where ssh finds one wanted identity: a local `.pub` file whose private half
-/// sits beside it or is held by the agent, or only the agent (no local file).
+/// Where ssh finds one wanted identity that FleetDeck has located: a file
+/// to give `-i` (a private key, or a `.pub` whose key the agent holds), or a
+/// key only the agent holds, whose public half is written out for `-i`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identity {
-    Local(String),
-    AgentOnly(String),
+    File(String),
+    Agent(String),
+}
+
+/// A `~/.ssh/*.pub` file, and the private key beside it if there is one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PubKeyFile {
+    pub path: String,
+    pub key: String,
+    pub private: Option<String>,
+}
+
+/// Everything FleetDeck can find a key in, without passphrases.
+#[derive(Debug, Clone, Default)]
+pub struct KeySources {
+    /// `~/.ssh/*.pub` files.
+    pub pub_files: Vec<PubKeyFile>,
+    /// `~/.ssh` private keys with no `.pub` beside them: (path, public key).
+    pub private_only: Vec<(String, String)>,
+    /// The agent's keys (`ssh-add -L`).
+    pub agent: Vec<String>,
 }
 
 /// A public key line's type and body (its comment ignored), or `None` for a
@@ -103,9 +123,13 @@ fn key_identity(line: &str) -> Option<(String, String)> {
     (known && base64).then(|| (kind.to_string(), body.to_string()))
 }
 
-/// Matches each wanted public key against the local `~/.ssh/*.pub` keys, in
-/// the wanted order, without duplicates; malformed lines are dropped.
-pub fn match_identities(wanted: &[String], local: &[LocalSshKey]) -> Vec<Identity> {
+/// The identities FleetDeck can actually offer for the wanted keys, in the
+/// wanted order, without duplicates. A key is located as: its private key in
+/// `~/.ssh` (beside its `.pub`, or alone with its public key readable), or a
+/// key the agent holds. Keys found nowhere are dropped, so ssh is never asked
+/// for an identity it can't use (with none left, plain ssh runs).
+pub fn locate_identities(wanted: &[String], src: &KeySources) -> Vec<Identity> {
+    let same = |a: &str, id: &(String, String)| key_identity(a).as_ref() == Some(id);
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for line in wanted {
@@ -115,16 +139,180 @@ pub fn match_identities(wanted: &[String], local: &[LocalSshKey]) -> Vec<Identit
         if seen.contains(&id) {
             continue;
         }
-        let found = local
-            .iter()
-            .find(|k| key_identity(&k.public_key).as_ref() == Some(&id));
-        out.push(match found {
-            Some(k) => Identity::Local(k.path.clone()),
-            None => Identity::AgentOnly(line.trim().to_string()),
-        });
-        seen.push(id);
+        seen.push(id.clone());
+        let pub_file = src.pub_files.iter().find(|f| same(&f.key, &id));
+        if let Some(private) = pub_file.and_then(|f| f.private.clone()) {
+            out.push(Identity::File(private));
+        } else if let Some((path, _)) = src.private_only.iter().find(|(_, k)| same(k, &id)) {
+            out.push(Identity::File(path.clone()));
+        } else if src.agent.iter().any(|k| same(k, &id)) {
+            out.push(match pub_file {
+                Some(f) => Identity::File(f.path.clone()),
+                None => Identity::Agent(line.trim().to_string()),
+            });
+        }
     }
     out
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=');
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for c in text.bytes() {
+        let v = B64.iter().position(|&b| b == c)? as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// One SSH wire-format string at `pos`, advancing it.
+fn read_ssh_string<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let len_bytes: [u8; 4] = bytes.get(*pos..*pos + 4)?.try_into().ok()?;
+    let len = u32::from_be_bytes(len_bytes) as usize;
+    let start = *pos + 4;
+    let s = bytes.get(start..start.checked_add(len)?)?;
+    *pos = start + len;
+    Some(s)
+}
+
+/// The public key line (`type base64`) of an OpenSSH (`openssh-key-v1`)
+/// private key file, read from its unencrypted header: no passphrase is
+/// needed or asked for. `None` for any other file or format.
+fn openssh_private_public_key(text: &str) -> Option<String> {
+    const BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
+    const END: &str = "-----END OPENSSH PRIVATE KEY-----";
+    let start = text.find(BEGIN)? + BEGIN.len();
+    let end = start + text[start..].find(END)?;
+    let body: String = text[start..end].split_whitespace().collect();
+    let raw = base64_decode(&body)?;
+    let rest = raw.strip_prefix(b"openssh-key-v1\0")?;
+    let mut pos = 0;
+    read_ssh_string(rest, &mut pos)?; // cipher
+    read_ssh_string(rest, &mut pos)?; // kdf
+    read_ssh_string(rest, &mut pos)?; // kdf options
+    let count: [u8; 4] = rest.get(pos..pos + 4)?.try_into().ok()?;
+    if u32::from_be_bytes(count) == 0 {
+        return None;
+    }
+    pos += 4;
+    let blob = read_ssh_string(rest, &mut pos)?;
+    let mut blob_pos = 0;
+    let kind = std::str::from_utf8(read_ssh_string(blob, &mut blob_pos)?).ok()?;
+    let line = format!("{kind} {}", base64_encode(blob));
+    key_identity(&line).map(|_| line)
+}
+
+/// The private key beside a `.pub`, if that file exists.
+fn private_sibling(pub_path: &str) -> Option<String> {
+    let private = pub_path.strip_suffix(".pub")?;
+    Path::new(private).is_file().then(|| private.to_string())
+}
+
+/// Private keys in `dir` with no `.pub` beside them whose public key can be
+/// read (OpenSSH format): (path, public key line).
+fn read_private_only_keys(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_small_file = entry
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() < 64 * 1024);
+        if !is_small_file || path.extension().is_some_and(|e| e == "pub") {
+            continue;
+        }
+        let mut sibling = path.clone().into_os_string();
+        sibling.push(".pub");
+        if Path::new(&sibling).exists() {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(key) = openssh_private_public_key(&text) {
+            found.push((path.display().to_string(), key));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The key lines of an `ssh-add -L` listing.
+fn parse_agent_listing(out: &str) -> Vec<String> {
+    out.lines()
+        .filter(|l| key_identity(l).is_some())
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// The keys the user's agent holds (`ssh-add -L` against `SSH_AUTH_SOCK`;
+/// Windows' OpenSSH agent needs no socket variable). Empty if there is no
+/// agent or it can't be asked.
+fn agent_keys() -> Vec<String> {
+    if cfg!(unix) && std::env::var_os("SSH_AUTH_SOCK").is_none() {
+        return Vec::new();
+    }
+    let mut cmd = Command::new("ssh-add");
+    cmd.arg("-L");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.output() {
+        Ok(out) => parse_agent_listing(&String::from_utf8_lossy(&out.stdout)),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Reads every key source: `~/.ssh` and the agent.
+fn key_sources() -> KeySources {
+    let pub_files = read_local_ssh_keys()
+        .into_iter()
+        .map(|k| PubKeyFile {
+            private: private_sibling(&k.path),
+            path: k.path,
+            key: k.public_key,
+        })
+        .collect();
+    let private_only = dirs::home_dir()
+        .map(|h| read_private_only_keys(&h.join(".ssh")))
+        .unwrap_or_default();
+    KeySources {
+        pub_files,
+        private_only,
+        agent: agent_keys(),
+    }
 }
 
 /// `-i <path>` per identity file and `-o IdentitiesOnly=yes`, so ssh offers
@@ -322,26 +510,17 @@ fn agent_key_dir() -> Option<PathBuf> {
     dirs::cache_dir().map(|d| d.join("fleetdeck").join("ssh-identities"))
 }
 
-/// The file to give `-i` for a local `.pub`: its private key beside it when
-/// that exists (ssh can't load a private key from a `.pub` without an agent
-/// holding the key), else the `.pub` itself (the agent signs).
-fn identity_file(pub_path: &str) -> String {
-    match pub_path.strip_suffix(".pub") {
-        Some(private) if Path::new(private).is_file() => private.to_string(),
-        _ => pub_path.to_string(),
-    }
-}
-
-/// The `-i` paths for the wanted public keys: the local private key (or its
-/// `.pub` when only that exists), else a written public file for the agent's
-/// key.
+/// The `-i` paths for the wanted public keys: each located identity's file,
+/// with agent-only keys' public halves written to the cache folder.
 pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
-    let identities = match_identities(public_keys, &read_local_ssh_keys());
+    if public_keys.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut paths = Vec::new();
-    for identity in identities {
+    for identity in locate_identities(public_keys, &key_sources()) {
         match identity {
-            Identity::Local(path) => paths.push(identity_file(&path)),
-            Identity::AgentOnly(key) => {
+            Identity::File(path) => paths.push(path),
+            Identity::Agent(key) => {
                 let dir = agent_key_dir().ok_or("no cache folder for SSH identities")?;
                 paths.push(write_agent_key(&dir, &key)?.display().to_string());
             }
@@ -558,60 +737,244 @@ mod tests {
         assert_eq!(fix_for(&fixes, "LD_LIBRARY_PATH"), Some(&None));
     }
 
-    fn local(filename: &str, path: &str, public_key: &str) -> LocalSshKey {
-        LocalSshKey {
-            filename: filename.to_string(),
-            path: path.to_string(),
-            public_key: public_key.to_string(),
-            comment: None,
-        }
-    }
-
     const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd me@laptop";
     const RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ work@laptop";
     const AGENT: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnePassword 1password";
 
+    fn pub_file(path: &str, key: &str, private: Option<&str>) -> PubKeyFile {
+        PubKeyFile {
+            path: path.to_string(),
+            key: key.to_string(),
+            private: private.map(str::to_string),
+        }
+    }
+
+    fn wanted(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|k| (*k).to_string()).collect()
+    }
+
     #[test]
-    fn a_wanted_key_with_a_local_file_uses_that_file() {
-        let locals = vec![
-            local("id_rsa.pub", "/home/u/.ssh/id_rsa.pub", RSA),
-            local("id_ed25519.pub", "/home/u/.ssh/id_ed25519.pub", ED),
-        ];
-        // The comment differs: only the type and key body are compared.
-        let wanted = vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd other-comment".to_string()];
+    fn a_pub_with_its_private_key_beside_it_uses_the_private_key() {
+        let src = KeySources {
+            pub_files: vec![pub_file(
+                "/h/.ssh/id_ed25519.pub",
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd other-comment",
+                Some("/h/.ssh/id_ed25519"),
+            )],
+            ..KeySources::default()
+        };
         assert_eq!(
-            match_identities(&wanted, &locals),
-            vec![Identity::Local("/home/u/.ssh/id_ed25519.pub".to_string())]
+            locate_identities(&wanted(&[ED]), &src),
+            vec![Identity::File("/h/.ssh/id_ed25519".to_string())]
         );
     }
 
     #[test]
-    fn a_wanted_key_without_a_local_file_is_agent_only() {
-        let locals = vec![local("id_ed25519.pub", "/home/u/.ssh/id_ed25519.pub", ED)];
-        let wanted = vec![AGENT.to_string(), ED.to_string()];
+    fn a_pub_without_a_private_key_needs_the_agent() {
+        let lone = KeySources {
+            pub_files: vec![pub_file("/h/.ssh/op.pub", AGENT, None)],
+            ..KeySources::default()
+        };
+        assert!(locate_identities(&wanted(&[AGENT]), &lone).is_empty());
+        let with_agent = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..lone
+        };
         assert_eq!(
-            match_identities(&wanted, &locals),
-            vec![
-                Identity::AgentOnly(AGENT.to_string()),
-                Identity::Local("/home/u/.ssh/id_ed25519.pub".to_string()),
-            ]
+            locate_identities(&wanted(&[AGENT]), &with_agent),
+            vec![Identity::File("/h/.ssh/op.pub".to_string())]
         );
+    }
+
+    #[test]
+    fn a_private_only_file_is_located_by_its_public_key() {
+        let src = KeySources {
+            private_only: vec![("/h/.ssh/id_ed25519".to_string(), ED.to_string())],
+            ..KeySources::default()
+        };
+        assert_eq!(
+            locate_identities(&wanted(&[ED]), &src),
+            vec![Identity::File("/h/.ssh/id_ed25519".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_key_only_the_agent_holds_is_written_out() {
+        let src = KeySources {
+            agent: vec![format!("{AGENT}-from-agent")],
+            ..KeySources::default()
+        };
+        let src = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..src
+        };
+        assert_eq!(
+            locate_identities(&wanted(&[AGENT]), &src),
+            vec![Identity::Agent(AGENT.to_string())]
+        );
+    }
+
+    #[test]
+    fn keys_that_cannot_be_located_are_dropped() {
+        let src = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..KeySources::default()
+        };
+        assert_eq!(
+            locate_identities(&wanted(&[ED, RSA, AGENT]), &src),
+            vec![Identity::Agent(AGENT.to_string())]
+        );
+        assert!(locate_identities(&wanted(&[ED, RSA]), &src).is_empty());
     }
 
     #[test]
     fn duplicate_and_malformed_wanted_keys_are_dropped() {
-        let wanted = vec![
+        let src = KeySources {
+            agent: vec![ED.to_string()],
+            ..KeySources::default()
+        };
+        let keys = vec![
             ED.to_string(),
             format!("  {ED}  "),
             "not a key".to_string(),
             "ssh-ed25519 AAAA\nInjected".to_string(),
-            "ssh-ed25519 AAAA bad\ncomment".to_string(),
             String::new(),
         ];
         assert_eq!(
-            match_identities(&wanted, &[]),
-            vec![Identity::AgentOnly(ED.to_string())]
+            locate_identities(&keys, &src),
+            vec![Identity::Agent(ED.to_string())]
         );
+    }
+
+    /// An `openssh-key-v1` file around `blob`, its private part sealed with `cipher`.
+    fn openssh_private_key(blob: &[u8], cipher: &str) -> String {
+        fn string(out: &mut Vec<u8>, b: &[u8]) {
+            out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            out.extend_from_slice(b);
+        }
+        let mut raw = b"openssh-key-v1\0".to_vec();
+        string(&mut raw, cipher.as_bytes());
+        string(&mut raw, if cipher == "none" { b"none" } else { b"bcrypt" });
+        string(
+            &mut raw,
+            if cipher == "none" {
+                b""
+            } else {
+                b"salt-and-rounds"
+            },
+        );
+        raw.extend_from_slice(&1u32.to_be_bytes());
+        string(&mut raw, blob);
+        string(&mut raw, b"opaque private section");
+        let body = base64_encode(&raw);
+        let lines: Vec<&str> = body
+            .as_bytes()
+            .chunks(70)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        format!(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
+            lines.join("\n")
+        )
+    }
+
+    fn ed25519_blob() -> Vec<u8> {
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&11u32.to_be_bytes());
+        blob.extend_from_slice(b"ssh-ed25519");
+        blob.extend_from_slice(&32u32.to_be_bytes());
+        blob.extend_from_slice(&[7u8; 32]);
+        blob
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for data in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar"] {
+            assert_eq!(base64_decode(&base64_encode(data)).unwrap(), data);
+        }
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert!(base64_decode("not*base64").is_none());
+    }
+
+    #[test]
+    fn an_openssh_private_key_reveals_its_public_key_without_a_passphrase() {
+        let blob = ed25519_blob();
+        let expected = format!("ssh-ed25519 {}", base64_encode(&blob));
+        assert_eq!(
+            openssh_private_public_key(&openssh_private_key(&blob, "none")),
+            Some(expected.clone())
+        );
+        // Encrypted: the public key is still in the clear header.
+        assert_eq!(
+            openssh_private_public_key(&openssh_private_key(&blob, "aes256-ctr")),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn other_files_have_no_readable_public_key() {
+        assert_eq!(openssh_private_public_key("Host *\n  User me\n"), None);
+        assert_eq!(
+            openssh_private_public_key(
+                "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n"
+            ),
+            None
+        );
+        assert_eq!(
+            openssh_private_public_key(
+                "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn private_only_files_are_found_and_paired_ones_skipped() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let blob = ed25519_blob();
+        fs::write(dir.join("lonely"), openssh_private_key(&blob, "none")).unwrap();
+        fs::write(dir.join("paired"), openssh_private_key(&blob, "none")).unwrap();
+        fs::write(dir.join("paired.pub"), ED).unwrap();
+        fs::write(dir.join("config"), "Host *\n").unwrap();
+        let found = read_private_only_keys(&dir);
+        assert_eq!(
+            found,
+            vec![(
+                dir.join("lonely").display().to_string(),
+                format!("ssh-ed25519 {}", base64_encode(&blob))
+            )]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pub_file_knows_its_private_sibling() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-sib-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.pub"), ED).unwrap();
+        fs::write(dir.join("a"), "private").unwrap();
+        fs::write(dir.join("b.pub"), AGENT).unwrap();
+        assert_eq!(
+            private_sibling(&dir.join("a.pub").display().to_string()),
+            Some(dir.join("a").display().to_string())
+        );
+        assert_eq!(
+            private_sibling(&dir.join("b.pub").display().to_string()),
+            None
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn agent_listing_keeps_key_lines_only() {
+        assert_eq!(
+            parse_agent_listing(&format!("{ED}\n{AGENT}\n")),
+            vec![ED.to_string(), AGENT.to_string()]
+        );
+        assert!(parse_agent_listing("The agent has no identities.\n").is_empty());
     }
 
     #[test]
@@ -743,28 +1106,6 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.starts_with("fleetdeck-") && a.ends_with(".pub"));
         assert_ne!(a, agent_key_file_name(ED).unwrap());
-    }
-
-    #[test]
-    fn a_local_key_uses_its_private_file_when_it_exists() {
-        let dir = std::env::temp_dir().join(format!("fd-ssh-priv-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let with_private = dir.join("id_ed25519.pub");
-        fs::write(&with_private, ED).unwrap();
-        fs::write(dir.join("id_ed25519"), "private").unwrap();
-        let pub_only = dir.join("op.pub");
-        fs::write(&pub_only, AGENT).unwrap();
-
-        assert_eq!(
-            identity_file(&with_private.display().to_string()),
-            dir.join("id_ed25519").display().to_string()
-        );
-        assert_eq!(
-            identity_file(&pub_only.display().to_string()),
-            pub_only.display().to_string()
-        );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
