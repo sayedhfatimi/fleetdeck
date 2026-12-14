@@ -270,7 +270,7 @@ fn agent_key_file_name(key: &str) -> Option<String> {
 }
 
 /// Writes an agent-only public key into `dir` (created 0700) as a 0600 file,
-/// reusing the same file for the same key, so a copied command keeps working
+/// reusing the same file for the same key (left untouched when identical), so a copied command keeps working
 /// and the folder holds at most one file per key.
 fn write_agent_key(dir: &Path, key: &str) -> Result<PathBuf, String> {
     let name = agent_key_file_name(key).ok_or("invalid public key")?;
@@ -282,6 +282,23 @@ fn write_agent_key(dir: &Path, key: &str) -> Result<PathBuf, String> {
     }
     let path = dir.join(name);
     let contents = format!("{}\n", key.trim());
+    // Already written: leave it be, so an ssh reading it never sees it
+    // truncated mid-rewrite. Only its mode is put right if needed.
+    if fs::read_to_string(&path).is_ok_and(|c| c == contents) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path)
+                .map_err(|e| e.to_string())?
+                .permissions()
+                .mode();
+            if mode & 0o777 != 0o600 {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        return Ok(path);
+    }
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -747,6 +764,23 @@ mod tests {
             identity_file(&pub_only.display().to_string()),
             pub_only.display().to_string()
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_identical_agent_key_file_is_not_rewritten() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-same-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = write_agent_key(&dir, AGENT).unwrap();
+        let past = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        write_agent_key(&dir, AGENT).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), past);
         fs::remove_dir_all(&dir).unwrap();
     }
 
