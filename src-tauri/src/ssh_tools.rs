@@ -278,10 +278,23 @@ fn parse_agent_listing(out: &str) -> Vec<String> {
 /// agent as unavailable.
 const AGENT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// A console program run without a window (Windows) and without stdin.
+/// A console program run without a window (Windows), without stdin, and with
+/// the same AppImage environment fixes as the terminal, so it sees what the
+/// terminal's ssh will.
 fn quiet_command(program: &str) -> Command {
+    let vars: Vec<(String, String)> = std::env::vars().collect();
+    quiet_command_in(program, &vars)
+}
+
+fn quiet_command_in(program: &str, vars: &[(String, String)]) -> Command {
     let mut cmd = Command::new(program);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    for (name, value) in appimage_env_fixes(vars) {
+        match value {
+            Some(v) => cmd.env(name, v),
+            None => cmd.env_remove(name),
+        };
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -291,33 +304,49 @@ fn quiet_command(program: &str) -> Command {
     cmd
 }
 
-/// The command's standard output if it finishes within `limit` (whatever
-/// its exit code); `None` if it can't start or overruns, when it is killed.
-fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
+/// A helper command that finished: how, and its standard output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Finished {
+    success: bool,
+    code: Option<i32>,
+    stdout: String,
+}
+
+/// Runs the command for at most `limit`. `Err` if it can't start or
+/// overruns (it is then killed).
+fn output_within(mut cmd: Command, limit: Duration) -> Result<Finished, String> {
     cmd.stdout(Stdio::piped());
-    let mut child = cmd.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let reader = std::thread::spawn(move || {
         let mut out = String::new();
         let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
         out
     });
     let deadline = Instant::now() + limit;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            _ => {
+            other => {
                 let _ = child.kill();
                 let _ = child.wait();
                 let _ = reader.join();
-                return None;
+                return Err(match other {
+                    Err(e) => e.to_string(),
+                    _ => format!("timed out after {}s", limit.as_secs_f32()),
+                });
             }
         }
-    }
-    reader.join().ok()
+    };
+    let stdout = reader.join().map_err(|_| "reading output failed")?;
+    Ok(Finished {
+        success: status.success(),
+        code: status.code(),
+        stdout,
+    })
 }
 
 /// What the user's ssh config says about the agent for a target (`ssh -G`).
@@ -405,17 +434,39 @@ fn agent_socket(
     }
 }
 
+/// The agent setting from `ssh -G`; a failure or timeout is an error.
+fn agent_config_from(ssh_g: Result<Finished, String>) -> Result<AgentConfig, String> {
+    let out = ssh_g.map_err(|e| format!("ssh -G: {e}"))?;
+    if !out.success {
+        return Err(format!("ssh -G exited with {:?}", out.code));
+    }
+    Ok(parse_identity_agent(&out.stdout))
+}
+
+/// The agent's keys from `ssh-add -L`: exit 0 lists them, exit 1 with "no
+/// identities" is an empty agent; anything else (2: agent unreachable, a
+/// timeout) is an error.
+fn agent_listing_from(ssh_add: Result<Finished, String>) -> Result<Vec<String>, String> {
+    let out = ssh_add.map_err(|e| format!("ssh-add -L: {e}"))?;
+    if out.success {
+        return Ok(parse_agent_listing(&out.stdout));
+    }
+    if out.code == Some(1) && out.stdout.contains("no identities") {
+        return Ok(Vec::new());
+    }
+    Err(format!("ssh-add -L exited with {:?}", out.code))
+}
+
 /// The keys held by the agent ssh will use for `target`: the socket named by
 /// `IdentityAgent` in the user's ssh config (`ssh -G`), else `SSH_AUTH_SOCK`,
 /// asked with `ssh-add -L` (that socket set for that child only). Windows'
-/// OpenSSH agent needs no socket. Empty if there is no agent, or if either
-/// command fails or takes over 3 s.
-fn agent_keys(target: &str) -> Vec<String> {
+/// OpenSSH agent needs no socket. No agent configured is no keys; a failed or
+/// timed-out lookup (3 s each) is an error, so the caller runs plain ssh
+/// rather than hide the agent's keys behind IdentitiesOnly.
+fn agent_keys(target: &str) -> Result<Vec<String>, String> {
     let mut ssh_g = quiet_command("ssh");
     ssh_g.arg("-G").arg(target);
-    let config = output_within(ssh_g, AGENT_LOOKUP_TIMEOUT)
-        .map(|out| parse_identity_agent(&out))
-        .unwrap_or(AgentConfig::Unset);
+    let config = agent_config_from(output_within(ssh_g, AGENT_LOOKUP_TIMEOUT))?;
     let socket = agent_socket(
         &config,
         std::env::var("SSH_AUTH_SOCK").ok(),
@@ -427,17 +478,20 @@ fn agent_keys(target: &str) -> Vec<String> {
     match socket {
         Some(sock) => {
             ssh_add.env("SSH_AUTH_SOCK", sock);
+            agent_listing_from(output_within(ssh_add, AGENT_LOOKUP_TIMEOUT))
         }
-        None if cfg!(windows) && config != AgentConfig::Disabled => {}
-        None => return Vec::new(),
+        // Windows' default agent pipe: no socket was named, so an agent that
+        // isn't running means no agent, not a failure.
+        None if cfg!(windows) && config != AgentConfig::Disabled => Ok(agent_listing_from(
+            output_within(ssh_add, AGENT_LOOKUP_TIMEOUT),
+        )
+        .unwrap_or_default()),
+        None => Ok(Vec::new()),
     }
-    output_within(ssh_add, AGENT_LOOKUP_TIMEOUT)
-        .map(|out| parse_agent_listing(&out))
-        .unwrap_or_default()
 }
 
 /// Reads every key source: `~/.ssh` and the agent ssh will use for `target`.
-fn key_sources(target: &str) -> KeySources {
+fn key_sources(target: &str) -> Result<KeySources, String> {
     let pub_files = read_local_ssh_keys()
         .into_iter()
         .map(|k| PubKeyFile {
@@ -449,11 +503,11 @@ fn key_sources(target: &str) -> KeySources {
     let private_only = dirs::home_dir()
         .map(|h| read_private_only_keys(&h.join(".ssh")))
         .unwrap_or_default();
-    KeySources {
+    Ok(KeySources {
         pub_files,
         private_only,
-        agent: agent_keys(target),
-    }
+        agent: agent_keys(target)?,
+    })
 }
 
 /// `-i <path>` per identity file and `-o IdentitiesOnly=yes`, so ssh offers
@@ -688,7 +742,7 @@ pub fn resolve_identity_paths(public_keys: &[String], target: &str) -> Result<Ve
     }
     resolve_identity_paths_with(
         public_keys,
-        &key_sources(target),
+        &key_sources(target)?,
         agent_key_dir().as_deref(),
     )
 }
@@ -734,7 +788,6 @@ pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<Str
 /// terminal: `None` removes the variable, `Some(v)` sets it to `v`. Colon lists
 /// (PATH, LD_LIBRARY_PATH, ...) lose only their AppImage entries. Empty when
 /// not running in an AppImage.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)> {
     let Some((_, appdir)) = vars.iter().find(|(k, v)| k == "APPDIR" && !v.is_empty()) else {
         return Vec::new();
@@ -1233,14 +1286,83 @@ mod tests {
         let started = std::time::Instant::now();
         let mut slow = Command::new("sleep");
         slow.arg("5");
-        assert_eq!(output_within(slow, Duration::from_millis(200)), None);
+        let err = output_within(slow, Duration::from_millis(200)).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(2));
         let mut quick = Command::new("echo");
         quick.arg("hi");
         assert_eq!(
             output_within(quick, Duration::from_secs(3)),
-            Some("hi\n".to_string())
+            Ok(Finished {
+                success: true,
+                code: Some(0),
+                stdout: "hi\n".to_string()
+            })
         );
+        let failing = Command::new("false");
+        assert_eq!(
+            output_within(failing, Duration::from_secs(3)).map(|f| f.success),
+            Ok(false)
+        );
+        assert!(output_within(Command::new("no-such-program-fd"), Duration::from_secs(1)).is_err());
+    }
+
+    fn finished(code: i32, stdout: &str) -> Result<Finished, String> {
+        Ok(Finished {
+            success: code == 0,
+            code: Some(code),
+            stdout: stdout.to_string(),
+        })
+    }
+
+    #[test]
+    fn a_failed_or_timed_out_ssh_g_is_an_error() {
+        assert_eq!(
+            agent_config_from(finished(0, "user root\nidentityagent none\n")),
+            Ok(AgentConfig::Disabled)
+        );
+        assert_eq!(
+            agent_config_from(finished(0, "user root\n")),
+            Ok(AgentConfig::Unset)
+        );
+        assert!(agent_config_from(finished(255, "")).is_err());
+        assert!(agent_config_from(Err("timed out after 3s".to_string())).is_err());
+    }
+
+    #[test]
+    fn an_agent_listing_tells_no_keys_from_failure() {
+        assert_eq!(
+            agent_listing_from(finished(0, &format!("{ED}\n"))),
+            Ok(vec![ED.to_string()])
+        );
+        assert_eq!(
+            agent_listing_from(finished(1, "The agent has no identities.\n")),
+            Ok(vec![])
+        );
+        // 2: ssh-add can't reach the agent; other failures and timeouts too.
+        assert!(agent_listing_from(finished(2, "")).is_err());
+        assert!(agent_listing_from(finished(1, "")).is_err());
+        assert!(agent_listing_from(Err("timed out after 3s".to_string())).is_err());
+    }
+
+    #[test]
+    fn helper_commands_get_the_appimage_environment_fixes() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_x"),
+            ("PATH", "/tmp/.mount_x/usr/bin:/usr/bin"),
+        ]);
+        let cmd = quiet_command_in("ssh", &vars);
+        let envs: Vec<(String, Option<String>)> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(envs.contains(&("APPDIR".to_string(), None)));
+        assert!(envs.contains(&("PATH".to_string(), Some("/usr/bin".to_string()))));
     }
 
     #[test]
