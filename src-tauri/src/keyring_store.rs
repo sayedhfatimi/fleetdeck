@@ -349,11 +349,12 @@ impl KeyringStore {
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
         let result = (|| {
+            // A read failure is returned (deleting only the header would orphan
+            // chunks holding secret material); a malformed header still lets the
+            // header itself be deleted.
             let header = self
                 .backend
-                .get(&header_key)
-                .ok()
-                .flatten()
+                .get(&header_key)?
                 .and_then(|raw| ChunkedHeader::parse(&raw))
                 .and_then(Result::ok);
             if let Some(header) = header {
@@ -974,8 +975,10 @@ mod tests {
             assert_eq!(header.starts_with(HEADER_PREFIX), chunked, "{pad} units");
         }
 
-        // A surrogate pair straddling the 1,000-unit boundary is never split.
-        let token = format!("{}{}", "a".repeat(990), "😀".repeat(600));
+        // A surrogate pair straddling the 1,000-unit boundary is never split:
+        // `{"token":"` is 10 units, so 989 `a`s put the first 😀 on units 999-1000
+        // and chunk 0 must end one unit early.
+        let token = format!("{}{}", "a".repeat(989), "😀".repeat(600));
         let creds = ProviderCredentials::Token { token };
         let backend = MemoryBackend::new();
         KeyringStore::with_backend(backend.clone())
@@ -983,14 +986,27 @@ mod tests {
             .unwrap();
         let (generation, count, total) = parse_header(&backend.raw("provider:vultr").unwrap());
         assert_eq!(total, utf16_len(&serde_json::to_string(&creds).unwrap()));
-        for key in chunk_keys("vultr", &generation, count) {
-            assert!(utf16_len(&backend.raw(&key).unwrap()) <= 1000);
+        let keys = chunk_keys("vultr", &generation, count);
+        let first = backend.raw(&keys[0]).unwrap();
+        assert_eq!(utf16_len(&first), 999);
+        assert!(first.ends_with('a'));
+        assert!(backend.raw(&keys[1]).unwrap().starts_with('😀'));
+        for key in &keys {
+            assert!(utf16_len(&backend.raw(key).unwrap()) <= 1000);
         }
         let read = KeyringStore::with_backend(backend)
             .get_provider("vultr")
             .unwrap()
             .unwrap();
         assert_eq!(json_of(&read), json_of(&creds));
+    }
+
+    #[test]
+    fn split_never_breaks_a_surrogate_pair() {
+        assert_eq!(split_utf16_chunks("ab😀cd", 3), vec!["ab", "😀c", "d"]);
+        assert_eq!(split_utf16_chunks("😀😀", 2), vec!["😀", "😀"]);
+        assert_eq!(split_utf16_chunks("abc", 3), vec!["abc"]);
+        assert!(split_utf16_chunks("", 3).is_empty());
     }
 
     #[test]
