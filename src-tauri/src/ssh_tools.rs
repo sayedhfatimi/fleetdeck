@@ -511,22 +511,40 @@ fn agent_key_dir() -> Option<PathBuf> {
 }
 
 /// The `-i` paths for the wanted public keys: each located identity's file,
-/// with agent-only keys' public halves written to the cache folder.
-pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
-    if public_keys.is_empty() {
-        return Ok(Vec::new());
-    }
+/// with agent-only keys' public halves written to `cache`.
+fn resolve_identity_paths_with(
+    public_keys: &[String],
+    src: &KeySources,
+    cache: Option<&Path>,
+) -> Result<Vec<String>, String> {
     let mut paths = Vec::new();
-    for identity in locate_identities(public_keys, &key_sources()) {
+    for identity in locate_identities(public_keys, src) {
         match identity {
             Identity::File(path) => paths.push(path),
             Identity::Agent(key) => {
-                let dir = agent_key_dir().ok_or("no cache folder for SSH identities")?;
-                paths.push(write_agent_key(&dir, &key)?.display().to_string());
+                let dir = cache.ok_or("no cache folder for SSH identities")?;
+                paths.push(write_agent_key(dir, &key)?.display().to_string());
             }
         }
     }
     Ok(paths)
+}
+
+/// The `-i` paths for the wanted public keys, from `~/.ssh` and the agent.
+pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
+    if public_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    resolve_identity_paths_with(public_keys, &key_sources(), agent_key_dir().as_deref())
+}
+
+/// The resolved paths, or none (plain ssh, logged) if they couldn't be
+/// prepared: a missing cache folder never stops Open SSH or Copy.
+fn paths_or_plain(resolved: Result<Vec<String>, String>) -> Vec<String> {
+    resolved.unwrap_or_else(|err| {
+        eprintln!("FleetDeck SSH: couldn't prepare key identities ({err}); using plain ssh");
+        Vec::new()
+    })
 }
 
 /// `user@host` after checking both hold only safe characters.
@@ -551,7 +569,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
 /// The ssh command Open SSH runs, for Copy SSH command.
 pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<String, String> {
     let target = validate_target(host, user)?;
-    let paths = resolve_identity_paths(public_keys)?;
+    let paths = paths_or_plain(resolve_identity_paths(public_keys));
     Ok(ssh_command_line_for(Quoting::native(), &paths, &target))
 }
 
@@ -594,7 +612,7 @@ fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)
 /// only the given public keys' identities when any are given.
 pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Result<(), String> {
     let target = validate_target(host, user)?;
-    let paths = resolve_identity_paths(public_keys)?;
+    let paths = paths_or_plain(resolve_identity_paths(public_keys));
 
     #[cfg(target_os = "macos")]
     {
@@ -975,6 +993,32 @@ mod tests {
             vec![ED.to_string(), AGENT.to_string()]
         );
         assert!(parse_agent_listing("The agent has no identities.\n").is_empty());
+    }
+
+    #[test]
+    fn a_cache_folder_that_cannot_be_made_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-nocache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("not-a-dir");
+        fs::write(&blocker, "file").unwrap();
+        let src = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..KeySources::default()
+        };
+        let wanted = vec![AGENT.to_string()];
+        assert!(resolve_identity_paths_with(&wanted, &src, Some(&blocker.join("cache"))).is_err());
+        assert!(resolve_identity_paths_with(&wanted, &src, None).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn identities_that_cannot_be_prepared_fall_back_to_plain_ssh() {
+        assert!(paths_or_plain(Err("no cache folder".to_string())).is_empty());
+        assert_eq!(
+            paths_or_plain(Ok(vec!["/k".to_string()])),
+            vec!["/k".to_string()]
+        );
     }
 
     #[test]
