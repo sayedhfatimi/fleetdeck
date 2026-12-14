@@ -5,6 +5,7 @@
 ### Fixed
 
 - Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets (`ssh -i <key> -o IdentitiesOnly=yes`, using the private key in `~/.ssh` when it is there), so ssh no longer runs out of attempts on other keys first. A key that exists only in the agent works too. Servers you adopted get a plain `ssh root@<ip>`, since FleetDeck didn't put their keys there. Copy SSH command copies the same command, quoted for cmd and PowerShell on Windows.
+- GCP service-account keys, and long AWS session tokens and GCP access tokens, can now be saved on Windows, where Credential Manager limits the size of one entry.
 
 ### Added
 
