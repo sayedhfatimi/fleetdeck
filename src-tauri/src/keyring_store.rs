@@ -325,9 +325,19 @@ impl KeyringStore {
                 count: chunks.len(),
                 total: utf16_len(&json),
             };
-            if let Err(err) = self.backend.set(&header_key, &header.encode()) {
-                self.delete_chunks_best_effort(account, &generation, chunks.len());
-                return Err(err);
+            let encoded = header.encode();
+            if let Err(err) = self.backend.set(&header_key, &encoded) {
+                // The write may have landed even though it reported an error (e.g. a
+                // lost D-Bus reply). If the stored header names the new generation,
+                // the save succeeded; deleting its chunks would destroy it.
+                let landed = matches!(
+                    self.backend.get(&header_key),
+                    Ok(Some(stored)) if stored == encoded
+                );
+                if !landed {
+                    self.delete_chunks_best_effort(account, &generation, chunks.len());
+                    return Err(err);
+                }
             }
         }
 
@@ -521,6 +531,13 @@ pub(crate) mod test_support {
         pub(crate) fn fail_nth_set(&self, n: usize) {
             assert!(n >= 1);
             *self.fail_set_in.lock().unwrap() = Some((n, false));
+        }
+
+        /// The n-th `set` from now stores its value and then reports an error, as a
+        /// keyring call whose reply is lost (e.g. a D-Bus timeout) would.
+        pub(crate) fn fail_nth_set_after_writing(&self, n: usize) {
+            assert!(n >= 1);
+            *self.fail_set_in.lock().unwrap() = Some((n, true));
         }
 
         pub(crate) fn delete_calls(&self) -> usize {
@@ -1137,6 +1154,45 @@ mod tests {
                 assert_eq!(json_of(&cached), json_of(&previous.creds));
             }
         }
+    }
+
+    #[test]
+    fn a_header_write_that_lands_but_reports_an_error_is_a_save() {
+        let new = sa_with_project();
+        let new_count = utf16_len(&serde_json::to_string(&new.creds).unwrap()).div_ceil(1000);
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let previous = fixture("gcp oauth access token");
+        store.set_provider("gcp", previous.creds).unwrap();
+        let (old_gen, old_count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+
+        // The header is stored, then its reply is lost.
+        backend.fail_nth_set_after_writing(new_count + 1);
+        let status = store
+            .set_provider("gcp", new.creds.clone())
+            .expect("the header landed, so the save succeeded");
+        assert_eq!(
+            status.fingerprint.as_deref(),
+            Some(new.fingerprint.as_str())
+        );
+
+        // The new credential is intact and the old generation is gone.
+        let (new_gen, count, _) = parse_header(&backend.raw("provider:gcp").unwrap());
+        assert_ne!(new_gen, old_gen);
+        for key in chunk_keys("gcp", &old_gen, old_count) {
+            assert_eq!(backend.raw(&key), None, "old chunk {key} left behind");
+        }
+        let mut expected = chunk_keys("gcp", &new_gen, count);
+        expected.push("provider:gcp".to_string());
+        expected.sort();
+        assert_eq!(backend.keys(), expected);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&new.creds));
+        let cached = store.get_provider("gcp").unwrap().unwrap();
+        assert_eq!(json_of(&cached), json_of(&new.creds));
     }
 
     fn stored_chunked_gcp() -> (Arc<MemoryBackend>, String, usize) {
