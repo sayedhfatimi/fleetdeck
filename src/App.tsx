@@ -71,6 +71,8 @@ function ConnectedWorkspace({
         setSection("activity");
       },
       openSettings: (tab) => {
+        // Leaving from inside the launch slide-over: don't reopen it later.
+        setLaunchOpen(false);
         setSettingsTab(tab);
         setSection("settings");
       },
