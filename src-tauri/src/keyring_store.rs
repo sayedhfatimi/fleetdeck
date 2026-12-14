@@ -2,6 +2,7 @@ use keyring::Entry;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 const KEYRING_SERVICE: &str = "dev.fleetdeck.app";
@@ -256,17 +257,32 @@ impl SecretBackend for OsBackend {
 enum Cached {
     Present(ProviderCredentials),
     Absent,
-    /// The read failed (a denied prompt, a locked keyring, a corrupt value):
-    /// kept so reads don't prompt again until a forced read, save or remove.
-    Unavailable(String),
+    /// The read failed (a denied prompt, a locked keyring, a corrupt value), at
+    /// that time: unforced reads are served this for `UNAVAILABLE_TTL`, then
+    /// ask the keyring again; a forced read, save or remove replaces it.
+    Unavailable(String, Instant),
 }
 
+/// How long a failed read is served from the cache to unforced reads (the
+/// secret broker, the initial load, focus re-reads): a dismissed prompt comes
+/// back at most once a minute, and a keyring that becomes available is picked
+/// up within a minute.
+const UNAVAILABLE_TTL: Duration = Duration::from_secs(60);
+
 impl Cached {
-    fn of(read: &Result<Option<ProviderCredentials>, KeyringError>) -> Self {
+    fn of(read: &Result<Option<ProviderCredentials>, KeyringError>, now: Instant) -> Self {
         match read {
             Ok(Some(creds)) => Cached::Present(creds.clone()),
             Ok(None) => Cached::Absent,
-            Err(err) => Cached::Unavailable(err.to_string()),
+            Err(err) => Cached::Unavailable(err.to_string(), now),
+        }
+    }
+
+    /// Whether an unforced read may be served this entry at `now`.
+    fn fresh(&self, now: Instant) -> bool {
+        match self {
+            Cached::Unavailable(_, at) => now.saturating_duration_since(*at) < UNAVAILABLE_TTL,
+            _ => true,
         }
     }
 
@@ -274,7 +290,7 @@ impl Cached {
         match self {
             Cached::Present(creds) => Ok(Some(creds.clone())),
             Cached::Absent => Ok(None),
-            Cached::Unavailable(reason) => Err(KeyringError::Unavailable(reason.clone())),
+            Cached::Unavailable(reason, _) => Err(KeyringError::Unavailable(reason.clone())),
         }
     }
 }
@@ -288,6 +304,7 @@ pub struct KeyringStore {
     backend: Arc<dyn SecretBackend>,
     cache: Arc<RwLock<HashMap<String, Cached>>>,
     storage_lock: Arc<Mutex<()>>,
+    clock: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
 
 impl Default for KeyringStore {
@@ -306,7 +323,15 @@ impl KeyringStore {
             backend,
             cache: Arc::new(RwLock::new(HashMap::new())),
             storage_lock: Arc::new(Mutex::new(())),
+            clock: Arc::new(Instant::now),
         }
+    }
+
+    /// The same store reading time from `clock` (tests move it).
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: Arc<dyn Fn() -> Instant + Send + Sync>) -> Self {
+        self.clock = clock;
+        self
     }
 
     fn validate_account(account: &str) -> Result<(), KeyringError> {
@@ -463,16 +488,25 @@ impl KeyringStore {
 
     /// Reads a credential, from the session cache when present. A chunked credential
     /// with a missing chunk, a wrong length or a malformed header is an error, never
-    /// `Ok(None)`. A failed read is cached and served as `Unavailable` until a forced
-    /// status read, a save or a remove.
+    /// `Ok(None)`. A failed read is cached and served as `Unavailable` for up to
+    /// `UNAVAILABLE_TTL`, or until a forced status read, a save or a remove.
     pub fn get_provider(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
         Self::validate_account(account)?;
-        if let Ok(guard) = self.cache.read() {
-            if let Some(cached) = guard.get(account) {
-                return cached.to_result();
-            }
+        if let Some(cached) = self.fresh_cached(account) {
+            return cached;
         }
         self.read_and_cache(account)
+    }
+
+    /// The cached read for an unforced read, unless absent or expired.
+    fn fresh_cached(
+        &self,
+        account: &str,
+    ) -> Option<Result<Option<ProviderCredentials>, KeyringError>> {
+        let now = (self.clock)();
+        let guard = self.cache.read().ok()?;
+        let cached = guard.get(account)?;
+        cached.fresh(now).then(|| cached.to_result())
     }
 
     /// Reads the keyring (never the cache) and caches the outcome.
@@ -480,7 +514,7 @@ impl KeyringStore {
         let _guard = self.lock_storage();
         let found = self.read_provider(account);
         if let Ok(mut guard) = self.cache.write() {
-            guard.insert(account.to_string(), Cached::of(&found));
+            guard.insert(account.to_string(), Cached::of(&found, (self.clock)()));
         }
         found
     }
@@ -1660,6 +1694,54 @@ mod tests {
         let gets = backend.get_calls();
         assert!(!gcp_status(&store, false).configured);
         assert_eq!(backend.get_calls(), gets, "every account is cached now");
+    }
+
+    /// A store whose clock the test moves.
+    fn store_with_clock(backend: Arc<MemoryBackend>) -> (KeyringStore, Arc<Mutex<Instant>>) {
+        let now = Arc::new(Mutex::new(Instant::now()));
+        let clock = now.clone();
+        let store = KeyringStore::with_backend(backend)
+            .with_clock(Arc::new(move || *clock.lock().unwrap()));
+        (store, now)
+    }
+
+    #[test]
+    fn a_cached_failure_expires_after_a_minute_for_unforced_reads() {
+        let (backend, _, _) = stored_chunked_gcp();
+        let (store, now) = store_with_clock(backend.clone());
+        backend.fail_gets_of("provider:gcp");
+        assert!(store.get_provider("gcp").is_err());
+        let gets = backend.get_calls();
+        *now.lock().unwrap() += Duration::from_secs(59);
+        assert!(matches!(
+            store.get_provider("gcp"),
+            Err(KeyringError::Unavailable(_))
+        ));
+        assert_eq!(backend.get_calls(), gets, "still cached at 59 s");
+        // At 60 s the keyring is asked again; a fresh failure re-caches.
+        *now.lock().unwrap() += Duration::from_secs(1);
+        assert!(store.get_provider("gcp").is_err());
+        assert_eq!(backend.get_calls(), gets + 1);
+        *now.lock().unwrap() += Duration::from_secs(30);
+        assert!(store.get_provider("gcp").is_err());
+        assert_eq!(backend.get_calls(), gets + 1, "the new failure is cached");
+        // Available again: picked up within a minute, by any unforced read.
+        backend.allow_gets_of("provider:gcp");
+        *now.lock().unwrap() += Duration::from_secs(30);
+        assert!(store.get_provider("gcp").unwrap().is_some());
+    }
+
+    #[test]
+    fn present_and_absent_entries_do_not_expire() {
+        let (backend, _, _) = stored_chunked_gcp();
+        let (store, now) = store_with_clock(backend.clone());
+        assert!(store.get_provider("gcp").unwrap().is_some());
+        assert!(store.get_provider("aws").unwrap().is_none());
+        let gets = backend.get_calls();
+        *now.lock().unwrap() += Duration::from_secs(3600);
+        assert!(store.get_provider("gcp").unwrap().is_some());
+        assert!(store.get_provider("aws").unwrap().is_none());
+        assert_eq!(backend.get_calls(), gets);
     }
 
     #[test]
