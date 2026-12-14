@@ -331,13 +331,29 @@ fn identity_args(paths: &[String]) -> Vec<String> {
     args
 }
 
-/// ssh's full argument list: the identity options, then `-- <target>`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// ssh's arguments: the identity options, then the target (validated not
+/// to start with `-`, so no `--` is needed).
 fn ssh_args(paths: &[String], target: &str) -> Vec<String> {
     let mut args = identity_args(paths);
-    args.push("--".to_string());
     args.push(target.to_string());
     args
+}
+
+/// The identities a platform's terminal can be given: on Windows cmd expands
+/// `%VAR%` even inside quotes (and paths can't be quoted around a `"`), so if
+/// any path holds one, none is passed and ssh runs as it did before.
+fn usable_paths(quoting: Quoting, paths: &[String]) -> &[String] {
+    let unquotable = |p: &String| p.contains(['%', '"']);
+    if quoting == Quoting::Windows && paths.iter().any(unquotable) {
+        &[]
+    } else {
+        paths
+    }
+}
+
+/// ssh's arguments as both Open SSH and Copy SSH command use them.
+fn ssh_invocation(quoting: Quoting, paths: &[String], target: &str) -> Vec<String> {
+    ssh_args(usable_paths(quoting, paths), target)
 }
 
 /// POSIX shell quoting for display and for macOS's `do script`.
@@ -392,35 +408,27 @@ impl Quoting {
     }
 }
 
-/// The ssh command a user can paste into their own terminal.
+/// The ssh command a user can paste into their own terminal: the same
+/// arguments Open SSH runs, quoted for the platform's shells.
 pub fn ssh_command_line_for(quoting: Quoting, paths: &[String], target: &str) -> String {
     let mut words = vec!["ssh".to_string()];
-    words.extend(identity_args(paths).iter().map(|a| quoting.quote(a)));
-    words.push(target.to_string());
+    words.extend(
+        ssh_invocation(quoting, paths, target)
+            .iter()
+            .map(|a| quoting.quote(a)),
+    );
     words.join(" ")
 }
 
 /// The command line Open SSH hands to `cmd /K` on Windows, which cmd parses
-/// once: every path is double-quoted, so `&`, `|`, `<`, `>` and `^` in it
-/// stay literal. cmd still expands `%VAR%` inside quotes, so if any path
-/// holds a `%` (or a `"`), no identity is passed at all and ssh runs as it
-/// did before FleetDeck chose keys.
+/// once: exactly the command Copy SSH command gives, so the two match. Paths
+/// with `&`, `|`, `<`, `>` or `^` are double-quoted, which keeps them literal.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn windows_console_command(paths: &[String], target: &str) -> String {
-    let quotable = paths.iter().all(|p| !p.contains(['%', '"']));
-    let paths: &[String] = if quotable { paths } else { &[] };
-    let mut words = vec!["ssh".to_string()];
-    for path in paths {
-        words.push("-i".to_string());
-        words.push(format!("\"{path}\""));
-    }
-    if !paths.is_empty() {
-        words.push("-o".to_string());
-        words.push("IdentitiesOnly=yes".to_string());
-    }
-    words.push("--".to_string());
-    words.push(target.to_string());
-    format!("title FleetDeck SSH& {}", words.join(" "))
+    format!(
+        "title FleetDeck SSH& {}",
+        ssh_command_line_for(Quoting::Windows, paths, target)
+    )
 }
 
 /// The POSIX-shell command line (macOS's Terminal runs it through a shell).
@@ -550,6 +558,7 @@ fn paths_or_plain(resolved: Result<Vec<String>, String>) -> Vec<String> {
 /// `user@host` after checking both hold only safe characters.
 fn validate_target(host: &str, user: &str) -> Result<String, String> {
     if host.is_empty()
+        || host.starts_with('-')
         || !host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == ':' || c == '-')
@@ -557,6 +566,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
         return Err("invalid host".to_string());
     }
     if user.is_empty()
+        || user.starts_with('-')
         || !user
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
@@ -649,7 +659,7 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
             ("gnome-terminal", &["--"]),
             ("xterm", &["-e"]),
         ];
-        let args = ssh_args(&paths, &target);
+        let args = ssh_invocation(Quoting::Posix, &paths, &target);
         let env: Vec<(String, String)> = std::env::vars().collect();
         let fixes = appimage_env_fixes(&env);
         for (bin, prefix) in terminals {
@@ -688,7 +698,6 @@ mod tests {
                 "/a/id.pub",
                 "-o",
                 "IdentitiesOnly=yes",
-                "--",
                 "root@1.2.3.4"
             ]
         );
@@ -1043,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn ssh_args_end_with_the_target_after_a_separator() {
+    fn ssh_args_end_with_the_target() {
         let paths = vec!["/a/id.pub".to_string()];
         assert_eq!(
             ssh_args(&paths, "root@1.2.3.4"),
@@ -1052,11 +1061,62 @@ mod tests {
                 "/a/id.pub",
                 "-o",
                 "IdentitiesOnly=yes",
-                "--",
                 "root@1.2.3.4"
             ]
         );
-        assert_eq!(ssh_args(&[], "root@1.2.3.4"), vec!["--", "root@1.2.3.4"]);
+        assert_eq!(ssh_args(&[], "root@1.2.3.4"), vec!["root@1.2.3.4"]);
+    }
+
+    #[test]
+    fn open_and_copy_use_the_same_arguments() {
+        let paths = vec!["/home/John Smith/.ssh/id".to_string()];
+        let argv = ssh_invocation(Quoting::Posix, &paths, "root@1.2.3.4");
+        let open = linux_terminal_argv(&["-e"], &argv);
+        assert_eq!(&open[5..], &argv[..]);
+        assert_eq!(
+            ssh_command_line_for(Quoting::Posix, &paths, "root@1.2.3.4"),
+            format!(
+                "ssh {}",
+                argv.iter()
+                    .map(|a| shell_quote(a))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        );
+    }
+
+    #[test]
+    fn windows_open_runs_exactly_the_copied_command() {
+        for paths in [
+            vec![],
+            vec![r"C:\Users\R&D\.ssh\id".to_string()],
+            vec![r"C:\Users\100%off\.ssh\id".to_string()],
+        ] {
+            assert_eq!(
+                windows_console_command(&paths, "root@1.2.3.4"),
+                format!(
+                    "title FleetDeck SSH& {}",
+                    ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4")
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn windows_copy_drops_identities_open_cannot_pass() {
+        let paths = vec![
+            r"C:\Users\ann\.ssh\ok".to_string(),
+            r"C:\Users\100%off\.ssh\id".to_string(),
+        ];
+        assert_eq!(
+            ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4"),
+            "ssh root@1.2.3.4"
+        );
+        // POSIX shells don't expand %, so nothing is dropped there.
+        assert_eq!(
+            ssh_invocation(Quoting::Posix, &paths, "root@1.2.3.4").len(),
+            7
+        );
     }
 
     #[test]
@@ -1112,12 +1172,12 @@ mod tests {
         let paths = vec![r"C:\Users\R&D\.ssh\id_ed25519".to_string()];
         assert_eq!(
             windows_console_command(&paths, "root@1.2.3.4"),
-            r#"title FleetDeck SSH& ssh -i "C:\Users\R&D\.ssh\id_ed25519" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+            r#"title FleetDeck SSH& ssh -i "C:\Users\R&D\.ssh\id_ed25519" -o IdentitiesOnly=yes root@1.2.3.4"#
         );
         let paths = vec![r"C:\Users\a|b^c<d>e\.ssh\k".to_string()];
         assert_eq!(
             windows_console_command(&paths, "root@1.2.3.4"),
-            r#"title FleetDeck SSH& ssh -i "C:\Users\a|b^c<d>e\.ssh\k" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+            r#"title FleetDeck SSH& ssh -i "C:\Users\a|b^c<d>e\.ssh\k" -o IdentitiesOnly=yes root@1.2.3.4"#
         );
     }
 
@@ -1130,7 +1190,7 @@ mod tests {
         ];
         assert_eq!(
             windows_console_command(&paths, "root@1.2.3.4"),
-            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+            "title FleetDeck SSH& ssh root@1.2.3.4"
         );
     }
 
@@ -1138,7 +1198,7 @@ mod tests {
     fn windows_console_without_identities_is_plain_ssh() {
         assert_eq!(
             windows_console_command(&[], "root@1.2.3.4"),
-            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+            "title FleetDeck SSH& ssh root@1.2.3.4"
         );
     }
 
@@ -1203,6 +1263,9 @@ mod tests {
         assert_eq!(validate_target("1.2.3.4", "root").unwrap(), "root@1.2.3.4");
         assert!(validate_target("1.2.3.4;rm", "root").is_err());
         assert!(validate_target("1.2.3.4", "ro ot").is_err());
+        // A leading `-` would read as an ssh option (no `--` is passed).
+        assert!(validate_target("-oProxyCommand", "root").is_err());
+        assert!(validate_target("1.2.3.4", "-v").is_err());
     }
 
     #[test]
