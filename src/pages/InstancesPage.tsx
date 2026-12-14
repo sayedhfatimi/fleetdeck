@@ -1,5 +1,4 @@
 import { api } from "@convex/_generated/api";
-import { MVP_PROVIDERS } from "@convex/constants";
 import type { ResourceInfo } from "@sayedhfatimi/convex-fleet";
 import {
   Camera01,
@@ -17,6 +16,7 @@ import {
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useMemo, useState } from "react";
+import { AdoptDialog } from "@/components/adopt/AdoptDialog";
 import { Tabs } from "@/components/application/tabs/tabs";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import {
@@ -27,16 +27,11 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
-import {
-  FieldLabel,
-  Input,
-  Select,
-  Textarea,
-  Toggle,
-} from "@/components/ui/Controls";
+import { FieldLabel, Input, Select, Toggle } from "@/components/ui/Controls";
 import { EmptyState, SlideOver } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
 import { useServerSsh } from "@/hooks/useServerSsh";
+import { INSTANCE_ADOPT_KINDS } from "@/lib/adopt";
 import { copyText } from "@/lib/clipboard";
 import { formatMoney, formatRelativeTime } from "@/lib/currency";
 import { runWithToast } from "@/lib/feedback";
@@ -47,7 +42,7 @@ import {
   getDefaultServerType,
   getLocationOptions,
   getServerTypeOptions,
-  getShortProviderLabel,
+  selectableAccounts,
 } from "@/lib/providerCatalog";
 import {
   availableActions,
@@ -78,16 +73,8 @@ export function InstancesPage({
   const bootTemplates = useQuery(api.infrastructure.listBootTemplates);
 
   const sandboxMode = settingsBundle?.settings?.sandboxMode ?? false;
-  const selectableAccounts = useMemo(
-    () => [
-      ...(sandboxMode
-        ? [{ id: "sandbox", label: getShortProviderLabel("sandbox") }]
-        : []),
-      ...MVP_PROVIDERS.map((p) => ({
-        id: p.id,
-        label: getShortProviderLabel(p.id),
-      })),
-    ],
+  const accountOptions = useMemo(
+    () => selectableAccounts(sandboxMode),
     [sandboxMode],
   );
 
@@ -96,7 +83,6 @@ export function InstancesPage({
   const setProtected = useMutation(api.servers.setProtected);
   const deleteResource = useMutation(api.servers.deleteResource);
   const snapshotServer = useMutation(api.servers.snapshotServer);
-  const startAdopt = useMutation(api.adopt.startAdopt);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showDestroyed, setShowDestroyed] = useState(false);
@@ -283,13 +269,9 @@ export function InstancesPage({
   const [isProtected, setIsProtected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Adopt form state
-  const [adoptAccount, setAdoptAccount] = useState("hetzner");
-
   useEffect(() => {
     if (sandboxMode) {
       setAccount((prev) => (prev === "hetzner" ? "sandbox" : prev));
-      setAdoptAccount((prev) => (prev === "hetzner" ? "sandbox" : prev));
     }
   }, [sandboxMode]);
 
@@ -308,14 +290,6 @@ export function InstancesPage({
   const selectedPrice = selectedCatalogType?.locations.find(
     (l) => l.code === location,
   );
-  const [adoptKind, setAdoptKind] = useState<
-    "server" | "reservedIp" | "firewall" | "sshKey" | "image"
-  >("server");
-  const [adoptPrefix, setAdoptPrefix] = useState("");
-  const [adoptIds, setAdoptIds] = useState("");
-  const [adoptLabelKey, setAdoptLabelKey] = useState("");
-  const [adoptLabelValue, setAdoptLabelValue] = useState("");
-  const [adoptTenant, setAdoptTenant] = useState("");
 
   const allServers = serversPage?.page ?? [];
   const servers = visibleInRegister(allServers, showDestroyed);
@@ -362,33 +336,6 @@ export function InstancesPage({
     }
   };
 
-  const handleAdopt = async () => {
-    setErrorMsg(null);
-    setSubmitting(true);
-    try {
-      const ids = adoptIds
-        .split(/[\s,]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      await startAdopt({
-        account: adoptAccount,
-        kind: adoptKind,
-        ids: ids.length ? ids : undefined,
-        namePrefix: adoptPrefix.trim() || undefined,
-        labelKey: adoptLabelKey.trim() || undefined,
-        labelValue: adoptLabelValue.trim() || undefined,
-        tenant: adoptTenant.trim() || undefined,
-      });
-      setAdoptOpen(false);
-      setAdoptPrefix("");
-      setAdoptIds("");
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleProbeSsh = async (ip: string) => {
     setProbing(true);
     try {
@@ -418,7 +365,7 @@ export function InstancesPage({
           </h1>
           <p className="mt-1 text-sm text-text-tertiary">
             Provision new compute directly or via failover regions, or adopt
-            existing cloud resources into FleetDeck.
+            existing servers into FleetDeck.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -430,7 +377,7 @@ export function InstancesPage({
             }}
             iconLeading={<DownloadCloud02 className="size-4" />}
           >
-            Adopt Existing
+            Adopt Instances
           </Button>
           <Button
             variant="primary"
@@ -476,7 +423,7 @@ export function InstancesPage({
                     size="sm"
                     onClick={() => setAdoptOpen(true)}
                   >
-                    Adopt Existing
+                    Adopt Instances
                   </Button>
                   <Button
                     variant="primary"
@@ -702,7 +649,7 @@ export function InstancesPage({
                     setServerType(getDefaultServerType(next));
                   }}
                 >
-                  {selectableAccounts.map((p) => (
+                  {accountOptions.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.label}
                     </option>
@@ -864,128 +811,14 @@ export function InstancesPage({
         </div>
       </SlideOver>
 
-      {/* Adopt Existing Resources Slide-over */}
-      <SlideOver
+      <AdoptDialog
         open={adoptOpen}
         onClose={() => setAdoptOpen(false)}
-        title="Adopt Existing Cloud Resources"
-        description="Brings existing resources into FleetDeck without replacing them—auto-protected and tagged with your Fleet ID where supported."
-        footer={
-          <>
-            <span className="text-xs text-text-tertiary">
-              Other fleets’ resources are never touched.
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setAdoptOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={submitting}
-                onClick={() => void handleAdopt()}
-              >
-                {submitting ? "Starting…" : "Start Adoption"}
-              </Button>
-            </div>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          {errorMsg && (
-            <div className="rounded-lg border border-border-error bg-bg-error-primary px-3.5 py-2.5 text-xs text-text-error-primary">
-              {errorMsg}
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <FieldLabel label="Provider Account" />
-              <Select
-                value={adoptAccount}
-                onChange={(e) => setAdoptAccount(e.target.value)}
-              >
-                {selectableAccounts.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <FieldLabel label="Resource Kind" />
-              <Select
-                value={adoptKind}
-                onChange={(e) =>
-                  setAdoptKind(e.target.value as typeof adoptKind)
-                }
-              >
-                <option value="server">Server</option>
-                <option value="reservedIp">Reserved IP</option>
-                <option value="firewall">Firewall</option>
-                <option value="sshKey">SSH Key</option>
-                <option value="image">Image</option>
-              </Select>
-            </div>
-          </div>
-
-          <div>
-            <FieldLabel label="Match by Name Prefix" />
-            <Input
-              placeholder="e.g. prod-worker-"
-              tooltip="Matches resources whose provider name starts with this prefix (not supported for Reserved IPs)."
-              value={adoptPrefix}
-              onChange={(e) => setAdoptPrefix(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <FieldLabel
-              label="Match by Provider IDs"
-              tooltip="Comma or newline-separated provider resource IDs."
-            />
-            <Textarea
-              rows={2}
-              className="font-mono text-xs"
-              placeholder="e.g. 48291032, i-0abc123def"
-              value={adoptIds}
-              onChange={(e) => setAdoptIds(e.target.value)}
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <FieldLabel label="Label / Tag Key" />
-              <Input
-                placeholder="e.g. env"
-                value={adoptLabelKey}
-                onChange={(e) => setAdoptLabelKey(e.target.value)}
-              />
-            </div>
-            <div>
-              <FieldLabel label="Label / Tag Value" />
-              <Input
-                placeholder="e.g. staging"
-                value={adoptLabelValue}
-                onChange={(e) => setAdoptLabelValue(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div>
-            <FieldLabel label="Assign Project / Tenant" />
-            <Input
-              placeholder="e.g. legacy-infra"
-              tooltip="Optional project label applied to adopted resources for cost grouping."
-              value={adoptTenant}
-              onChange={(e) => setAdoptTenant(e.target.value)}
-            />
-          </div>
-        </div>
-      </SlideOver>
+        kinds={INSTANCE_ADOPT_KINDS}
+        accounts={accountOptions}
+        title="Adopt Existing Instances"
+        description="Brings existing servers into FleetDeck without replacing them—auto-protected and tagged with your Fleet ID where supported."
+      />
 
       {/* Instance Detail Slide-over */}
       <SlideOver

@@ -3,6 +3,7 @@ import { MVP_PROVIDERS } from "@convex/constants";
 import {
   Camera01,
   Copy01,
+  DownloadCloud02,
   Globe02,
   Key01,
   Plus,
@@ -10,7 +11,8 @@ import {
   Trash01,
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { AdoptDialog } from "@/components/adopt/AdoptDialog";
 import { Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -18,10 +20,12 @@ import { Card, CardHeader } from "@/components/ui/Card";
 import { FieldLabel, Input, Select, Textarea } from "@/components/ui/Controls";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { RESOURCE_ADOPT_KINDS } from "@/lib/adopt";
 import {
   formatLocationName,
   getDefaultLocation,
   getLocationOptions,
+  selectableAccounts,
 } from "@/lib/providerCatalog";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
@@ -96,10 +100,15 @@ const FIREWALL_PRESETS: readonly FirewallPreset[] = [
 
 export function InfrastructurePage() {
   const [tab, setTab] = useState<InfraTab>("keys");
+  const [adoptOpen, setAdoptOpen] = useState(false);
 
   const settingsBundle = useQuery(api.settings.getDeckSettings);
   const keySets = useQuery(api.infrastructure.listKeySets);
   const sandboxMode = settingsBundle?.settings?.sandboxMode ?? false;
+  const accountOptions = useMemo(
+    () => selectableAccounts(sandboxMode),
+    [sandboxMode],
+  );
   const firewalls = useQuery(api.infrastructure.listFirewalls);
   const ipsPage = useQuery(api.servers.listResources, {
     kind: "reservedIp",
@@ -148,15 +157,33 @@ export function InfrastructurePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
-          Infrastructure
-        </h1>
-        <p className="mt-1 text-sm text-text-tertiary">
-          Manage declarative SSH Key Sets and Firewalls (provisioned on-demand
-          by convex-fleet), plus Reserved IPs and Snapshots/Images.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-text-primary">
+            Infrastructure
+          </h1>
+          <p className="mt-1 text-sm text-text-tertiary">
+            Manage declarative SSH Key Sets and Firewalls (provisioned on-demand
+            by convex-fleet), plus Reserved IPs and Snapshots/Images.
+          </p>
+        </div>
+        <Button
+          variant="secondary"
+          onClick={() => setAdoptOpen(true)}
+          iconLeading={<DownloadCloud02 className="size-4" />}
+        >
+          Adopt Resources
+        </Button>
       </div>
+
+      <AdoptDialog
+        open={adoptOpen}
+        onClose={() => setAdoptOpen(false)}
+        kinds={RESOURCE_ADOPT_KINDS}
+        accounts={accountOptions}
+        title="Adopt Existing Resources"
+        description="Brings existing reserved IPs, firewalls, SSH keys and images into FleetDeck without replacing them—auto-protected and tagged with your Fleet ID where supported."
+      />
 
       {/* Official Untitled UI React Aria Tabs */}
       <Tabs
