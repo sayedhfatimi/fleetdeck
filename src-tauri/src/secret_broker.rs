@@ -84,3 +84,111 @@ pub async fn start_broker(keyring: KeyringStore) -> Result<RunningBroker, std::i
         launch_token,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keyring_store::test_support::{all_fixtures, MemoryBackend};
+    use reqwest::StatusCode as HttpStatus;
+
+    async fn get(
+        broker: &RunningBroker,
+        account: &str,
+        token: &str,
+    ) -> (HttpStatus, Option<serde_json::Value>) {
+        let resp = reqwest::Client::new()
+            .get(format!("{}/credentials/{account}", broker.base_url))
+            .bearer_auth(token)
+            .send()
+            .await
+            .expect("broker reachable");
+        let status = resp.status();
+        let body = if status == HttpStatus::OK {
+            Some(resp.json().await.expect("JSON body"))
+        } else {
+            None
+        };
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn serves_every_fixture_reassembled_and_404_after_delete() {
+        for f in all_fixtures() {
+            let backend = MemoryBackend::new();
+            KeyringStore::with_backend(backend.clone())
+                .set_provider(f.account, f.creds.clone())
+                .unwrap();
+
+            // A fresh store, so the broker reads (and reassembles) from the backend.
+            let store = KeyringStore::with_backend(backend.clone());
+            let broker = start_broker(store.clone()).await.unwrap();
+            let (status, body) = get(&broker, f.account, &broker.launch_token).await;
+            assert_eq!(status, HttpStatus::OK, "{}", f.label);
+            assert_eq!(
+                body.unwrap(),
+                serde_json::to_value(&f.creds).unwrap(),
+                "{}",
+                f.label
+            );
+
+            store.delete_provider(f.account).unwrap();
+            assert!(backend.keys().is_empty(), "{}", f.label);
+            let (status, _) = get(&broker, f.account, &broker.launch_token).await;
+            assert_eq!(status, HttpStatus::NOT_FOUND, "{}", f.label);
+
+            // And a broker started after the delete finds nothing either.
+            let broker = start_broker(KeyringStore::with_backend(backend))
+                .await
+                .unwrap();
+            let (status, _) = get(&broker, f.account, &broker.launch_token).await;
+            assert_eq!(status, HttpStatus::NOT_FOUND, "{}", f.label);
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_a_wrong_or_missing_token() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend);
+        let f = all_fixtures().into_iter().next().unwrap();
+        store.set_provider(f.account, f.creds).unwrap();
+        let broker = start_broker(store).await.unwrap();
+
+        let (status, _) = get(&broker, f.account, "not-the-launch-token").await;
+        assert_eq!(status, HttpStatus::UNAUTHORIZED);
+
+        let resp = reqwest::Client::new()
+            .get(format!("{}/credentials/{}", broker.base_url, f.account))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), HttpStatus::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_broken_chunk_set_is_400_not_404() {
+        let backend = MemoryBackend::new();
+        let gcp = all_fixtures()
+            .into_iter()
+            .find(|f| f.label == "gcp service account with projectId")
+            .unwrap();
+        KeyringStore::with_backend(backend.clone())
+            .set_provider("gcp", gcp.creds)
+            .unwrap();
+        let chunk = backend
+            .keys()
+            .into_iter()
+            .find(|k| k.ends_with(":1") && k.starts_with("provider:gcp:"))
+            .expect("a second chunk");
+        backend.remove_raw(&chunk);
+
+        let broker = start_broker(KeyringStore::with_backend(backend.clone()))
+            .await
+            .unwrap();
+        let (status, _) = get(&broker, "gcp", &broker.launch_token).await;
+        assert_eq!(status, HttpStatus::BAD_REQUEST);
+
+        // Unconfigured accounts are still a clean 404.
+        let (status, _) = get(&broker, "hetzner", &broker.launch_token).await;
+        assert_eq!(status, HttpStatus::NOT_FOUND);
+    }
+}
