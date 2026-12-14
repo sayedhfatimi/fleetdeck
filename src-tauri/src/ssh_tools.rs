@@ -280,6 +280,7 @@ const AGENT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 /// The environment's Unicode variables (`std::env::vars` panics on any
 /// other). Variables that aren't Unicode are left to the child as they are:
 /// the AppImage fixes only look at Unicode ones.
+#[cfg_attr(unix, allow(dead_code))]
 fn unicode_vars(
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
 ) -> Vec<(String, String)> {
@@ -292,14 +293,16 @@ fn unicode_vars(
 /// the same AppImage environment fixes as the terminal, so it sees what the
 /// terminal's ssh will.
 fn quiet_command(program: &str) -> Command {
-    let vars = unicode_vars(std::env::vars_os());
-    quiet_command_in(program, &vars)
+    quiet_command_in(program, child_env_fixes(std::env::vars_os()))
 }
 
-fn quiet_command_in(program: &str, vars: &[(String, String)]) -> Command {
+fn quiet_command_in(
+    program: &str,
+    fixes: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>,
+) -> Command {
     let mut cmd = Command::new(program);
     cmd.stdin(Stdio::null()).stderr(Stdio::null());
-    for (name, value) in appimage_env_fixes(vars) {
+    for (name, value) in fixes {
         match value {
             Some(v) => cmd.env(name, v),
             None => cmd.env_remove(name),
@@ -809,27 +812,49 @@ pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<Str
 /// terminal: `None` removes the variable, `Some(v)` sets it to `v`. Colon lists
 /// (PATH, LD_LIBRARY_PATH, ...) lose only their AppImage entries. Empty when
 /// not running in an AppImage.
+/// Windows (and tests) only: Unix cleans the variables as bytes.
+#[cfg_attr(unix, allow(dead_code))]
 fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)> {
-    let Some((_, appdir)) = vars.iter().find(|(k, v)| k == "APPDIR" && !v.is_empty()) else {
+    let bytes: Vec<(Vec<u8>, Vec<u8>)> = vars
+        .iter()
+        .map(|(k, v)| (k.clone().into_bytes(), v.clone().into_bytes()))
+        .collect();
+    appimage_fixes_bytes(&bytes)
+        .into_iter()
+        .filter_map(|(k, v)| {
+            let k = String::from_utf8(k).ok()?;
+            Some((k, v.map(String::from_utf8).transpose().ok()?))
+        })
+        .collect()
+}
+
+/// `appimage_env_fixes` on raw bytes, so variables that aren't Unicode are
+/// cleaned too.
+fn appimage_fixes_bytes(vars: &[(Vec<u8>, Vec<u8>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let Some((_, appdir)) = vars
+        .iter()
+        .find(|(k, v)| k.as_slice() == b"APPDIR" && !v.is_empty())
+    else {
         return Vec::new();
     };
-    let mut fixes: Vec<(String, Option<String>)> = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
+    let contains = |hay: &[u8]| hay.windows(appdir.len()).any(|w| w == appdir.as_slice());
+    let mut fixes: Vec<(Vec<u8>, Option<Vec<u8>>)> = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
         .iter()
-        .map(|s| ((*s).to_string(), None))
+        .map(|s| (s.as_bytes().to_vec(), None))
         .collect();
     for (k, v) in vars {
-        if !v.contains(appdir.as_str()) || fixes.iter().any(|(n, _)| n == k) {
+        if !contains(v) || fixes.iter().any(|(n, _)| n == k) {
             continue;
         }
-        let fixed = if v.contains(':') {
-            let kept: Vec<&str> = v
-                .split(':')
-                .filter(|e| !e.is_empty() && !e.starts_with(appdir.as_str()))
+        let fixed = if v.contains(&b':') {
+            let kept: Vec<&[u8]> = v
+                .split(|b| *b == b':')
+                .filter(|e| !e.is_empty() && !e.starts_with(appdir))
                 .collect();
             if kept.is_empty() {
                 None
             } else {
-                Some(kept.join(":"))
+                Some(kept.join(&b':'))
             }
         } else {
             None
@@ -837,6 +862,38 @@ fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)
         fixes.push((k.clone(), fixed));
     }
     fixes
+}
+
+/// The AppImage fixes for a child's environment. On Unix variables are
+/// cleaned as bytes, so non-Unicode ones are fixed too; on Windows only
+/// Unicode variables are looked at (AppImages don't exist there).
+fn child_env_fixes(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> Vec<(std::ffi::OsString, Option<std::ffi::OsString>)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let bytes: Vec<(Vec<u8>, Vec<u8>)> = vars
+            .into_iter()
+            .map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec()))
+            .collect();
+        appimage_fixes_bytes(&bytes)
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    std::ffi::OsString::from_vec(k),
+                    v.map(std::ffi::OsString::from_vec),
+                )
+            })
+            .collect()
+    }
+    #[cfg(not(unix))]
+    {
+        appimage_env_fixes(&unicode_vars(vars))
+            .into_iter()
+            .map(|(k, v)| (k.into(), v.map(Into::into)))
+            .collect()
+    }
 }
 
 /// Opens the OS default terminal running ssh to `<user>@<host>`, offering
@@ -881,8 +938,7 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
             ("xterm", &["-e"]),
         ];
         let args = ssh_invocation(Quoting::Posix, &paths, &target);
-        let env = unicode_vars(std::env::vars_os());
-        let fixes = appimage_env_fixes(&env);
+        let fixes = child_env_fixes(std::env::vars_os());
         for (bin, prefix) in terminals {
             let mut cmd = Command::new(bin);
             cmd.args(linux_terminal_argv(prefix, &args));
@@ -1439,13 +1495,42 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn non_unicode_appimage_variables_are_still_cleaned() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let os = |b: &[u8]| OsString::from_vec(b.to_vec());
+        let vars = vec![
+            (os(b"APPDIR"), os(b"/tmp/.mount_\xff")),
+            (
+                os(b"LD_LIBRARY_PATH"),
+                os(b"/tmp/.mount_\xff/usr/lib:/home/\xfe/lib"),
+            ),
+            (os(b"PATH"), os(b"/tmp/.mount_\xff/usr/bin:/usr/bin")),
+            (os(b"HOME"), os(b"/home/\xfe")),
+        ];
+        let fixes = child_env_fixes(vars);
+        let fix = |name: &str| {
+            fixes
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(fix("APPDIR"), Some(None));
+        assert_eq!(fix("LD_LIBRARY_PATH"), Some(Some(os(b"/home/\xfe/lib"))));
+        assert_eq!(fix("PATH"), Some(Some(os(b"/usr/bin"))));
+        assert_eq!(fix("HOME"), None);
+    }
+
     #[test]
     fn helper_commands_get_the_appimage_environment_fixes() {
         let vars = env(&[
             ("APPDIR", "/tmp/.mount_x"),
             ("PATH", "/tmp/.mount_x/usr/bin:/usr/bin"),
         ]);
-        let cmd = quiet_command_in("ssh", &vars);
+        let os_vars = vars.iter().map(|(k, v)| (k.into(), v.into()));
+        let cmd = quiet_command_in("ssh", child_env_fixes(os_vars));
         let envs: Vec<(String, Option<String>)> = cmd
             .get_envs()
             .map(|(k, v)| {
