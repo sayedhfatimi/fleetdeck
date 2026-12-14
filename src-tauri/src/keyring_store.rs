@@ -19,11 +19,17 @@ pub enum KeyringError {
     Serde(#[from] serde_json::Error),
     #[error("stored credential is unreadable: {0}")]
     Corrupt(String),
+    /// UTF-16 units of the credential's JSON; the limit is `MAX_CHUNKS` chunks.
+    #[error("credential too large to store: {0} characters, limit 64,000")]
+    TooLarge(usize),
 }
 
 /// Longest value written to one keyring entry, in UTF-16 units: under keyring's
 /// Windows limit of 1,280 (`CRED_MAX_CREDENTIAL_BLOB_SIZE` 2,560 bytes as UTF-16).
 const CHUNK_MAX_UTF16_UNITS: usize = 1000;
+/// Most chunks one credential may use (64,000 UTF-16 units), far above any real
+/// credential. It also bounds the read and delete loops a stored header can drive.
+const MAX_CHUNKS: usize = 64;
 const CHUNKED_HEADER_PREFIX: &str = "fleetdeck-chunked:v1:";
 
 fn provider_key(account: &str) -> String {
@@ -94,7 +100,7 @@ impl ChunkedHeader {
         let fits = count
             .checked_mul(CHUNK_MAX_UTF16_UNITS)
             .is_none_or(|capacity| total <= capacity);
-        if count == 0 || count > total || !fits {
+        if count == 0 || count > MAX_CHUNKS || count > total || !fits {
             return Some(Err(malformed()));
         }
         Some(Ok(Self {
@@ -288,6 +294,10 @@ impl KeyringStore {
     ) -> Result<CredentialStatus, KeyringError> {
         Self::validate_account(account)?;
         let json = serde_json::to_string(&creds)?;
+        let units = utf16_len(&json);
+        if units > MAX_CHUNKS * CHUNK_MAX_UTF16_UNITS {
+            return Err(KeyringError::TooLarge(units));
+        }
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
 
@@ -1275,6 +1285,9 @@ mod tests {
             "fleetdeck-chunked:v1:abc:1:1001",
             "fleetdeck-chunked:v1:abc:3:3001",
             "fleetdeck-chunked:v1:abc:18446744073709551615:3900",
+            // Above the 64-chunk cap, even when count and total agree.
+            "fleetdeck-chunked:v1:abc:65:64001",
+            "fleetdeck-chunked:v1:abc:4000000000:4000000000",
         ] {
             let backend = MemoryBackend::new();
             backend.insert_raw("provider:gcp", header);
@@ -1292,12 +1305,54 @@ mod tests {
     }
 
     #[test]
+    fn a_credential_needing_more_than_64_chunks_is_refused_before_writing() {
+        let overhead = utf16_len(r#"{"token":""}"#);
+        let token = |units: usize| ProviderCredentials::Token {
+            token: "t".repeat(units - overhead),
+        };
+
+        // 64,000 units is the most that fits: exactly 64 chunks.
+        let backend = MemoryBackend::new();
+        KeyringStore::with_backend(backend.clone())
+            .set_provider("hetzner", token(64_000))
+            .unwrap();
+        let (_, count, total) = parse_header(&backend.raw("provider:hetzner").unwrap());
+        assert_eq!((count, total), (64, 64_000));
+        assert!(KeyringStore::with_backend(backend)
+            .get_provider("hetzner")
+            .unwrap()
+            .is_some());
+
+        // One more unit is refused, nothing is written, the previous one survives.
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let previous = sa_with_project();
+        store
+            .set_provider("hetzner", previous.creds.clone())
+            .unwrap();
+        let before = backend.keys();
+        let err = store.set_provider("hetzner", token(64_001)).unwrap_err();
+        assert!(matches!(err, KeyringError::TooLarge(64_001)), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "credential too large to store: 64001 characters, limit 64,000"
+        );
+        assert_eq!(backend.keys(), before);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("hetzner")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&previous.creds));
+    }
+
+    #[test]
     fn headers_at_the_count_bounds_parse() {
         for (header, count, total) in [
             ("fleetdeck-chunked:v1:abc:1:1", 1, 1),
             ("fleetdeck-chunked:v1:abc:1:1000", 1, 1000),
             ("fleetdeck-chunked:v1:abc:4:4", 4, 4),
             ("fleetdeck-chunked:v1:abc:4:4000", 4, 4000),
+            ("fleetdeck-chunked:v1:abc:64:64000", 64, 64000),
         ] {
             let parsed = ChunkedHeader::parse(header).unwrap().unwrap();
             assert_eq!((parsed.count, parsed.total), (count, total), "{header}");
