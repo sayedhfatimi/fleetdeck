@@ -163,12 +163,57 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
+/// Windows quoting for cmd.exe and PowerShell alike: double quotes (both
+/// keep single quotes as part of the word). Windows paths can't hold `"`.
+fn win_quote(s: &str) -> String {
+    let safe = !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || r"\/._-=@:+,~".contains(c));
+    if safe {
+        s.to_string()
+    } else {
+        format!("\"{s}\"")
+    }
+}
+
+/// How a pasted command line quotes its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quoting {
+    /// sh, bash, zsh (Linux, macOS).
+    Posix,
+    /// cmd.exe and PowerShell.
+    Windows,
+}
+
+impl Quoting {
+    /// This platform's shells.
+    pub fn native() -> Self {
+        if cfg!(windows) {
+            Quoting::Windows
+        } else {
+            Quoting::Posix
+        }
+    }
+
+    fn quote(self, s: &str) -> String {
+        match self {
+            Quoting::Posix => shell_quote(s),
+            Quoting::Windows => win_quote(s),
+        }
+    }
+}
+
 /// The ssh command a user can paste into their own terminal.
-pub fn ssh_command_line(paths: &[String], target: &str) -> String {
+pub fn ssh_command_line_for(quoting: Quoting, paths: &[String], target: &str) -> String {
     let mut words = vec!["ssh".to_string()];
-    words.extend(identity_args(paths).iter().map(|a| shell_quote(a)));
+    words.extend(identity_args(paths).iter().map(|a| quoting.quote(a)));
     words.push(target.to_string());
     words.join(" ")
+}
+
+/// The POSIX-shell command line (macOS's Terminal runs it through a shell).
+pub fn ssh_command_line(paths: &[String], target: &str) -> String {
+    ssh_command_line_for(Quoting::Posix, paths, target)
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -287,7 +332,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
 pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<String, String> {
     let target = validate_target(host, user)?;
     let paths = resolve_identity_paths(public_keys)?;
-    Ok(ssh_command_line(&paths, &target))
+    Ok(ssh_command_line_for(Quoting::native(), &paths, &target))
 }
 
 /// Environment changes that stop an AppImage's variables leaking into a child
@@ -575,6 +620,37 @@ mod tests {
         assert_eq!(
             ssh_command_line(&paths, "root@1.2.3.4"),
             "ssh -i /home/u/.ssh/id_ed25519.pub -i '/home/John Smith/.ssh/it'\\''s.pub' -o IdentitiesOnly=yes root@1.2.3.4"
+        );
+    }
+
+    #[test]
+    fn windows_command_line_double_quotes_paths() {
+        let paths = vec![
+            r"C:\Users\ann\.ssh\id_ed25519".to_string(),
+            r"C:\Users\John Smith\.ssh\id_ed25519".to_string(),
+        ];
+        assert_eq!(
+            ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4"),
+            r#"ssh -i C:\Users\ann\.ssh\id_ed25519 -i "C:\Users\John Smith\.ssh\id_ed25519" -o IdentitiesOnly=yes root@1.2.3.4"#
+        );
+    }
+
+    #[test]
+    fn windows_command_line_never_uses_single_quotes() {
+        let paths = vec![r"C:\Users\O'Neil\.ssh\id".to_string()];
+        let line = ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4");
+        assert_eq!(
+            line,
+            r#"ssh -i "C:\Users\O'Neil\.ssh\id" -o IdentitiesOnly=yes root@1.2.3.4"#
+        );
+    }
+
+    #[test]
+    fn posix_command_line_is_unchanged() {
+        let paths = vec!["/home/u/.ssh/id_ed25519".to_string()];
+        assert_eq!(
+            ssh_command_line_for(Quoting::Posix, &paths, "root@1.2.3.4"),
+            "ssh -i /home/u/.ssh/id_ed25519 -o IdentitiesOnly=yes root@1.2.3.4"
         );
     }
 
