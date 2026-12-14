@@ -42,3 +42,15 @@ describe("runWithToast", () => {
     expect(sink.error).not.toHaveBeenCalled();
   });
 });
+
+describe("errorText", () => {
+  it("reads Errors, and strings as Tauri's invoke rejects with", async () => {
+    const { errorText } = await import("./feedback");
+    expect(errorText(new Error("boom"))).toBe("boom");
+    expect(errorText("credential too large to store")).toBe(
+      "credential too large to store",
+    );
+    expect(errorText({ code: 1 })).toBe("[object Object]");
+    expect(errorText(new Error(""))).toBe("Unknown error");
+  });
+});

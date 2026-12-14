@@ -30,6 +30,7 @@ import type { ThemeMode } from "@/hooks/useTheme";
 import { cn } from "@/lib/cn";
 import { removeCredential, storeCredential } from "@/lib/credentials";
 import { parseFxRates, SUPPORTED_CURRENCIES } from "@/lib/currency";
+import { errorText } from "@/lib/feedback";
 import { formatLocationName } from "@/lib/providerCatalog";
 import {
   type BackendConfig,
@@ -204,22 +205,29 @@ export function SettingsPage({
       setFeedback(`Stored ${accountId} credentials securely in OS Keyring.`);
       await syncCatalogNow();
     } catch (err) {
-      setFeedback((err as Error).message);
+      setFeedback(errorText(err));
     } finally {
       setSavingKey(false);
     }
   };
 
   const handleDeleteCredential = async (accountId: string) => {
-    await removeCredential(
-      {
-        remove: deleteProviderCredential,
-        updateConfig: updateProviderConfig,
-        refresh: credentialStatus.refresh,
-      },
-      accountId,
-    );
-    setFeedback(`Removed ${accountId} credentials from OS Keyring.`);
+    setFeedback(null);
+    try {
+      await removeCredential(
+        {
+          remove: deleteProviderCredential,
+          updateConfig: updateProviderConfig,
+          refresh: credentialStatus.refresh,
+        },
+        accountId,
+      );
+      setFeedback(`Removed ${accountId} credentials from OS Keyring.`);
+    } catch (err) {
+      setFeedback(
+        `Couldn't remove ${accountId} credentials: ${errorText(err)}`,
+      );
+    }
   };
 
   const handleSaveFleetIdentity = async () => {

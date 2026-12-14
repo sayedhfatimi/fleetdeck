@@ -11,6 +11,14 @@ function reasonOf(err: unknown): string {
 }
 
 /**
+ * An error's text for the UI: an Error's message, or the value itself, since
+ * Tauri's `invoke` rejects with the command's error string, not an Error.
+ */
+export function errorText(err: unknown): string {
+  return reasonOf(err) || "Unknown error";
+}
+
+/**
  * Runs an action and reports the outcome as a toast. Resolves to the action's
  * result, or `undefined` when it failed (the failure is shown, not rethrown).
  */
