@@ -2,8 +2,8 @@ use serde::Serialize;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -78,12 +78,32 @@ fn linux_terminal_argv(prefix: &[&str], ssh_args: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Where ssh finds one wanted identity: a local `.pub` file whose private half
-/// sits beside it or is held by the agent, or only the agent (no local file).
+/// Where ssh finds one wanted identity that FleetDeck has located: a file
+/// to give `-i` (a private key, or a `.pub` whose key the agent holds), or a
+/// key only the agent holds, whose public half is written out for `-i`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Identity {
-    Local(String),
-    AgentOnly(String),
+    File(String),
+    Agent(String),
+}
+
+/// A `~/.ssh/*.pub` file, and the private key beside it if there is one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PubKeyFile {
+    pub path: String,
+    pub key: String,
+    pub private: Option<String>,
+}
+
+/// Everything FleetDeck can find a key in, without passphrases.
+#[derive(Debug, Clone, Default)]
+pub struct KeySources {
+    /// `~/.ssh/*.pub` files.
+    pub pub_files: Vec<PubKeyFile>,
+    /// `~/.ssh` private keys with no `.pub` beside them: (path, public key).
+    pub private_only: Vec<(String, String)>,
+    /// The agent's keys (`ssh-add -L`).
+    pub agent: Vec<String>,
 }
 
 /// A public key line's type and body (its comment ignored), or `None` for a
@@ -103,9 +123,13 @@ fn key_identity(line: &str) -> Option<(String, String)> {
     (known && base64).then(|| (kind.to_string(), body.to_string()))
 }
 
-/// Matches each wanted public key against the local `~/.ssh/*.pub` keys, in
-/// the wanted order, without duplicates; malformed lines are dropped.
-pub fn match_identities(wanted: &[String], local: &[LocalSshKey]) -> Vec<Identity> {
+/// The identities FleetDeck can actually offer for the wanted keys, in the
+/// wanted order, without duplicates. A key is located as: its private key in
+/// `~/.ssh` (beside its `.pub`, or alone with its public key readable), or a
+/// key the agent holds. Keys found nowhere are dropped, so ssh is never asked
+/// for an identity it can't use (with none left, plain ssh runs).
+pub fn locate_identities(wanted: &[String], src: &KeySources) -> Vec<Identity> {
+    let same = |a: &str, id: &(String, String)| key_identity(a).as_ref() == Some(id);
     let mut seen = Vec::new();
     let mut out = Vec::new();
     for line in wanted {
@@ -115,16 +139,321 @@ pub fn match_identities(wanted: &[String], local: &[LocalSshKey]) -> Vec<Identit
         if seen.contains(&id) {
             continue;
         }
-        let found = local
-            .iter()
-            .find(|k| key_identity(&k.public_key).as_ref() == Some(&id));
-        out.push(match found {
-            Some(k) => Identity::Local(k.path.clone()),
-            None => Identity::AgentOnly(line.trim().to_string()),
-        });
-        seen.push(id);
+        seen.push(id.clone());
+        let pub_file = src.pub_files.iter().find(|f| same(&f.key, &id));
+        if let Some(private) = pub_file.and_then(|f| f.private.clone()) {
+            out.push(Identity::File(private));
+        } else if let Some((path, _)) = src.private_only.iter().find(|(_, k)| same(k, &id)) {
+            out.push(Identity::File(path.clone()));
+        } else if src.agent.iter().any(|k| same(k, &id)) {
+            out.push(match pub_file {
+                Some(f) => Identity::File(f.path.clone()),
+                None => Identity::Agent(line.trim().to_string()),
+            });
+        }
     }
     out
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(B64[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim_end_matches('=');
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for c in text.bytes() {
+        let v = B64.iter().position(|&b| b == c)? as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// One SSH wire-format string at `pos`, advancing it.
+fn read_ssh_string<'a>(bytes: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
+    let len_bytes: [u8; 4] = bytes.get(*pos..*pos + 4)?.try_into().ok()?;
+    let len = u32::from_be_bytes(len_bytes) as usize;
+    let start = *pos + 4;
+    let s = bytes.get(start..start.checked_add(len)?)?;
+    *pos = start + len;
+    Some(s)
+}
+
+/// The public key line (`type base64`) of an OpenSSH (`openssh-key-v1`)
+/// private key file, read from its unencrypted header: no passphrase is
+/// needed or asked for. `None` for any other file or format.
+fn openssh_private_public_key(text: &str) -> Option<String> {
+    const BEGIN: &str = "-----BEGIN OPENSSH PRIVATE KEY-----";
+    const END: &str = "-----END OPENSSH PRIVATE KEY-----";
+    let start = text.find(BEGIN)? + BEGIN.len();
+    let end = start + text[start..].find(END)?;
+    let body: String = text[start..end].split_whitespace().collect();
+    let raw = base64_decode(&body)?;
+    let rest = raw.strip_prefix(b"openssh-key-v1\0")?;
+    let mut pos = 0;
+    read_ssh_string(rest, &mut pos)?; // cipher
+    read_ssh_string(rest, &mut pos)?; // kdf
+    read_ssh_string(rest, &mut pos)?; // kdf options
+    let count: [u8; 4] = rest.get(pos..pos + 4)?.try_into().ok()?;
+    if u32::from_be_bytes(count) == 0 {
+        return None;
+    }
+    pos += 4;
+    let blob = read_ssh_string(rest, &mut pos)?;
+    let mut blob_pos = 0;
+    let kind = std::str::from_utf8(read_ssh_string(blob, &mut blob_pos)?).ok()?;
+    let line = format!("{kind} {}", base64_encode(blob));
+    key_identity(&line).map(|_| line)
+}
+
+/// The private key beside a `.pub`, if that file exists.
+fn private_sibling(pub_path: &str) -> Option<String> {
+    let private = pub_path.strip_suffix(".pub")?;
+    Path::new(private).is_file().then(|| private.to_string())
+}
+
+/// Private keys in `dir` with no `.pub` beside them whose public key can be
+/// read (OpenSSH format): (path, public key line).
+fn read_private_only_keys(dir: &Path) -> Vec<(String, String)> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_small_file = entry
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() < 64 * 1024);
+        if !is_small_file || path.extension().is_some_and(|e| e == "pub") {
+            continue;
+        }
+        let mut sibling = path.clone().into_os_string();
+        sibling.push(".pub");
+        if Path::new(&sibling).exists() {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(key) = openssh_private_public_key(&text) {
+            found.push((path.display().to_string(), key));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The key lines of an `ssh-add -L` listing.
+fn parse_agent_listing(out: &str) -> Vec<String> {
+    out.lines()
+        .filter(|l| key_identity(l).is_some())
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// How long FleetDeck waits for `ssh -G` or `ssh-add -L` before treating the
+/// agent as unavailable.
+const AGENT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A console program run without a window (Windows) and without stdin.
+fn quiet_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// The command's standard output if it finishes within `limit` (whatever
+/// its exit code); `None` if it can't start or overruns, when it is killed.
+fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
+    cmd.stdout(Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
+        out
+    });
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+    reader.join().ok()
+}
+
+/// What the user's ssh config says about the agent for a target (`ssh -G`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AgentConfig {
+    /// No `IdentityAgent`: ssh uses `SSH_AUTH_SOCK`.
+    Unset,
+    /// `IdentityAgent none`: ssh uses no agent.
+    Disabled,
+    /// `IdentityAgent SSH_AUTH_SOCK`.
+    FromEnv,
+    /// A socket path, as ssh printed it.
+    Socket(String),
+}
+
+/// Reads the `identityagent` line of `ssh -G` output.
+fn parse_identity_agent(ssh_g: &str) -> AgentConfig {
+    for line in ssh_g.lines() {
+        let Some((key, value)) = line.trim().split_once(' ') else {
+            continue;
+        };
+        if !key.eq_ignore_ascii_case("identityagent") {
+            continue;
+        }
+        let value = value.trim();
+        return match value {
+            "none" => AgentConfig::Disabled,
+            "SSH_AUTH_SOCK" => AgentConfig::FromEnv,
+            "" => AgentConfig::Unset,
+            path => AgentConfig::Socket(path.to_string()),
+        };
+    }
+    AgentConfig::Unset
+}
+
+/// Expands an `IdentityAgent` path as ssh does: a leading `~`, `%d` (home),
+/// `%%`, and `${VAR}`. `None` when a variable or the home is unknown. (Recent
+/// `ssh -G` prints it expanded already; older ones may not.)
+fn expand_agent_path(
+    value: &str,
+    home: Option<&Path>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let home_str = || home.map(|h| h.display().to_string());
+    let mut out = String::new();
+    let mut rest = value;
+    if rest == "~" || rest.starts_with("~/") {
+        out.push_str(&home_str()?);
+        rest = &rest[1..];
+    }
+    while let Some(i) = rest.find(['%', '$']) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(after) = tail.strip_prefix("%d") {
+            out.push_str(&home_str()?);
+            rest = after;
+        } else if let Some(after) = tail.strip_prefix("%%") {
+            out.push('%');
+            rest = after;
+        } else if let Some(after) = tail.strip_prefix("${") {
+            let end = after.find('}')?;
+            out.push_str(&env(&after[..end])?);
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&tail[..1]);
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// The agent socket ssh will use: its config's `IdentityAgent`, else
+/// `SSH_AUTH_SOCK`. `None` for no agent.
+fn agent_socket(
+    config: &AgentConfig,
+    env_sock: Option<String>,
+    home: Option<&Path>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    match config {
+        AgentConfig::Unset | AgentConfig::FromEnv => env_sock.filter(|s| !s.is_empty()),
+        AgentConfig::Disabled => None,
+        AgentConfig::Socket(path) => expand_agent_path(path, home, env),
+    }
+}
+
+/// The keys held by the agent ssh will use for `target`: the socket named by
+/// `IdentityAgent` in the user's ssh config (`ssh -G`), else `SSH_AUTH_SOCK`,
+/// asked with `ssh-add -L` (that socket set for that child only). Windows'
+/// OpenSSH agent needs no socket. Empty if there is no agent, or if either
+/// command fails or takes over 3 s.
+fn agent_keys(target: &str) -> Vec<String> {
+    let mut ssh_g = quiet_command("ssh");
+    ssh_g.arg("-G").arg(target);
+    let config = output_within(ssh_g, AGENT_LOOKUP_TIMEOUT)
+        .map(|out| parse_identity_agent(&out))
+        .unwrap_or(AgentConfig::Unset);
+    let socket = agent_socket(
+        &config,
+        std::env::var("SSH_AUTH_SOCK").ok(),
+        dirs::home_dir().as_deref(),
+        |name| std::env::var(name).ok(),
+    );
+    let mut ssh_add = quiet_command("ssh-add");
+    ssh_add.arg("-L");
+    match socket {
+        Some(sock) => {
+            ssh_add.env("SSH_AUTH_SOCK", sock);
+        }
+        None if cfg!(windows) && config != AgentConfig::Disabled => {}
+        None => return Vec::new(),
+    }
+    output_within(ssh_add, AGENT_LOOKUP_TIMEOUT)
+        .map(|out| parse_agent_listing(&out))
+        .unwrap_or_default()
+}
+
+/// Reads every key source: `~/.ssh` and the agent ssh will use for `target`.
+fn key_sources(target: &str) -> KeySources {
+    let pub_files = read_local_ssh_keys()
+        .into_iter()
+        .map(|k| PubKeyFile {
+            private: private_sibling(&k.path),
+            path: k.path,
+            key: k.public_key,
+        })
+        .collect();
+    let private_only = dirs::home_dir()
+        .map(|h| read_private_only_keys(&h.join(".ssh")))
+        .unwrap_or_default();
+    KeySources {
+        pub_files,
+        private_only,
+        agent: agent_keys(target),
+    }
 }
 
 /// `-i <path>` per identity file and `-o IdentitiesOnly=yes`, so ssh offers
@@ -143,13 +472,29 @@ fn identity_args(paths: &[String]) -> Vec<String> {
     args
 }
 
-/// ssh's full argument list: the identity options, then `-- <target>`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// ssh's arguments: the identity options, then the target (validated not
+/// to start with `-`, so no `--` is needed).
 fn ssh_args(paths: &[String], target: &str) -> Vec<String> {
     let mut args = identity_args(paths);
-    args.push("--".to_string());
     args.push(target.to_string());
     args
+}
+
+/// The identities a platform's terminal can be given: on Windows cmd expands
+/// `%VAR%` even inside quotes (and paths can't be quoted around a `"`), so if
+/// any path holds one, none is passed and ssh runs as it did before.
+fn usable_paths(quoting: Quoting, paths: &[String]) -> &[String] {
+    let unquotable = |p: &String| p.contains(['%', '"']);
+    if quoting == Quoting::Windows && paths.iter().any(unquotable) {
+        &[]
+    } else {
+        paths
+    }
+}
+
+/// ssh's arguments as both Open SSH and Copy SSH command use them.
+fn ssh_invocation(quoting: Quoting, paths: &[String], target: &str) -> Vec<String> {
+    ssh_args(usable_paths(quoting, paths), target)
 }
 
 /// POSIX shell quoting for display and for macOS's `do script`.
@@ -166,10 +511,12 @@ fn shell_quote(s: &str) -> String {
 
 /// Windows quoting for cmd.exe and PowerShell alike: double quotes (both
 /// keep single quotes as part of the word). Windows paths can't hold `"`.
+/// `,` is quoted (PowerShell splits on it). A `$` is left as is although
+/// PowerShell expands it inside double quotes: such paths are rare.
 fn win_quote(s: &str) -> String {
     let safe = !s.is_empty()
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || r"\/._-=@:+,~".contains(c));
+            .all(|c| c.is_ascii_alphanumeric() || r"\/._-=@:+~".contains(c));
     if safe {
         s.to_string()
     } else {
@@ -204,35 +551,27 @@ impl Quoting {
     }
 }
 
-/// The ssh command a user can paste into their own terminal.
+/// The ssh command a user can paste into their own terminal: the same
+/// arguments Open SSH runs, quoted for the platform's shells.
 pub fn ssh_command_line_for(quoting: Quoting, paths: &[String], target: &str) -> String {
     let mut words = vec!["ssh".to_string()];
-    words.extend(identity_args(paths).iter().map(|a| quoting.quote(a)));
-    words.push(target.to_string());
+    words.extend(
+        ssh_invocation(quoting, paths, target)
+            .iter()
+            .map(|a| quoting.quote(a)),
+    );
     words.join(" ")
 }
 
 /// The command line Open SSH hands to `cmd /K` on Windows, which cmd parses
-/// once: every path is double-quoted, so `&`, `|`, `<`, `>` and `^` in it
-/// stay literal. cmd still expands `%VAR%` inside quotes, so if any path
-/// holds a `%` (or a `"`), no identity is passed at all and ssh runs as it
-/// did before FleetDeck chose keys.
+/// once: exactly the command Copy SSH command gives, so the two match. Paths
+/// with `&`, `|`, `<`, `>` or `^` are double-quoted, which keeps them literal.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn windows_console_command(paths: &[String], target: &str) -> String {
-    let quotable = paths.iter().all(|p| !p.contains(['%', '"']));
-    let paths: &[String] = if quotable { paths } else { &[] };
-    let mut words = vec!["ssh".to_string()];
-    for path in paths {
-        words.push("-i".to_string());
-        words.push(format!("\"{path}\""));
-    }
-    if !paths.is_empty() {
-        words.push("-o".to_string());
-        words.push("IdentitiesOnly=yes".to_string());
-    }
-    words.push("--".to_string());
-    words.push(target.to_string());
-    format!("title FleetDeck SSH& {}", words.join(" "))
+    format!(
+        "title FleetDeck SSH& {}",
+        ssh_command_line_for(Quoting::Windows, paths, target)
+    )
 }
 
 /// The POSIX-shell command line (macOS's Terminal runs it through a shell).
@@ -322,37 +661,51 @@ fn agent_key_dir() -> Option<PathBuf> {
     dirs::cache_dir().map(|d| d.join("fleetdeck").join("ssh-identities"))
 }
 
-/// The file to give `-i` for a local `.pub`: its private key beside it when
-/// that exists (ssh can't load a private key from a `.pub` without an agent
-/// holding the key), else the `.pub` itself (the agent signs).
-fn identity_file(pub_path: &str) -> String {
-    match pub_path.strip_suffix(".pub") {
-        Some(private) if Path::new(private).is_file() => private.to_string(),
-        _ => pub_path.to_string(),
-    }
-}
-
-/// The `-i` paths for the wanted public keys: the local private key (or its
-/// `.pub` when only that exists), else a written public file for the agent's
-/// key.
-pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
-    let identities = match_identities(public_keys, &read_local_ssh_keys());
+/// The `-i` paths for the wanted public keys: each located identity's file,
+/// with agent-only keys' public halves written to `cache`.
+fn resolve_identity_paths_with(
+    public_keys: &[String],
+    src: &KeySources,
+    cache: Option<&Path>,
+) -> Result<Vec<String>, String> {
     let mut paths = Vec::new();
-    for identity in identities {
+    for identity in locate_identities(public_keys, src) {
         match identity {
-            Identity::Local(path) => paths.push(identity_file(&path)),
-            Identity::AgentOnly(key) => {
-                let dir = agent_key_dir().ok_or("no cache folder for SSH identities")?;
-                paths.push(write_agent_key(&dir, &key)?.display().to_string());
+            Identity::File(path) => paths.push(path),
+            Identity::Agent(key) => {
+                let dir = cache.ok_or("no cache folder for SSH identities")?;
+                paths.push(write_agent_key(dir, &key)?.display().to_string());
             }
         }
     }
     Ok(paths)
 }
 
+/// The `-i` paths for the wanted public keys, from `~/.ssh` and the agent.
+pub fn resolve_identity_paths(public_keys: &[String], target: &str) -> Result<Vec<String>, String> {
+    if public_keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    resolve_identity_paths_with(
+        public_keys,
+        &key_sources(target),
+        agent_key_dir().as_deref(),
+    )
+}
+
+/// The resolved paths, or none (plain ssh, logged) if they couldn't be
+/// prepared: a missing cache folder never stops Open SSH or Copy.
+fn paths_or_plain(resolved: Result<Vec<String>, String>) -> Vec<String> {
+    resolved.unwrap_or_else(|err| {
+        eprintln!("FleetDeck SSH: couldn't prepare key identities ({err}); using plain ssh");
+        Vec::new()
+    })
+}
+
 /// `user@host` after checking both hold only safe characters.
 fn validate_target(host: &str, user: &str) -> Result<String, String> {
     if host.is_empty()
+        || host.starts_with('-')
         || !host
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == ':' || c == '-')
@@ -360,6 +713,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
         return Err("invalid host".to_string());
     }
     if user.is_empty()
+        || user.starts_with('-')
         || !user
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
@@ -372,7 +726,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
 /// The ssh command Open SSH runs, for Copy SSH command.
 pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<String, String> {
     let target = validate_target(host, user)?;
-    let paths = resolve_identity_paths(public_keys)?;
+    let paths = paths_or_plain(resolve_identity_paths(public_keys, &target));
     Ok(ssh_command_line_for(Quoting::native(), &paths, &target))
 }
 
@@ -415,7 +769,7 @@ fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)
 /// only the given public keys' identities when any are given.
 pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Result<(), String> {
     let target = validate_target(host, user)?;
-    let paths = resolve_identity_paths(public_keys)?;
+    let paths = paths_or_plain(resolve_identity_paths(public_keys, &target));
 
     #[cfg(target_os = "macos")]
     {
@@ -452,7 +806,7 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
             ("gnome-terminal", &["--"]),
             ("xterm", &["-e"]),
         ];
-        let args = ssh_args(&paths, &target);
+        let args = ssh_invocation(Quoting::Posix, &paths, &target);
         let env: Vec<(String, String)> = std::env::vars().collect();
         let fixes = appimage_env_fixes(&env);
         for (bin, prefix) in terminals {
@@ -491,7 +845,6 @@ mod tests {
                 "/a/id.pub",
                 "-o",
                 "IdentitiesOnly=yes",
-                "--",
                 "root@1.2.3.4"
             ]
         );
@@ -558,59 +911,370 @@ mod tests {
         assert_eq!(fix_for(&fixes, "LD_LIBRARY_PATH"), Some(&None));
     }
 
-    fn local(filename: &str, path: &str, public_key: &str) -> LocalSshKey {
-        LocalSshKey {
-            filename: filename.to_string(),
-            path: path.to_string(),
-            public_key: public_key.to_string(),
-            comment: None,
-        }
-    }
-
     const ED: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd me@laptop";
     const RSA: &str = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ work@laptop";
     const AGENT: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOnePassword 1password";
 
+    fn pub_file(path: &str, key: &str, private: Option<&str>) -> PubKeyFile {
+        PubKeyFile {
+            path: path.to_string(),
+            key: key.to_string(),
+            private: private.map(str::to_string),
+        }
+    }
+
+    fn wanted(keys: &[&str]) -> Vec<String> {
+        keys.iter().map(|k| (*k).to_string()).collect()
+    }
+
     #[test]
-    fn a_wanted_key_with_a_local_file_uses_that_file() {
-        let locals = vec![
-            local("id_rsa.pub", "/home/u/.ssh/id_rsa.pub", RSA),
-            local("id_ed25519.pub", "/home/u/.ssh/id_ed25519.pub", ED),
-        ];
-        // The comment differs: only the type and key body are compared.
-        let wanted = vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd other-comment".to_string()];
+    fn a_pub_with_its_private_key_beside_it_uses_the_private_key() {
+        let src = KeySources {
+            pub_files: vec![pub_file(
+                "/h/.ssh/id_ed25519.pub",
+                "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEd other-comment",
+                Some("/h/.ssh/id_ed25519"),
+            )],
+            ..KeySources::default()
+        };
         assert_eq!(
-            match_identities(&wanted, &locals),
-            vec![Identity::Local("/home/u/.ssh/id_ed25519.pub".to_string())]
+            locate_identities(&wanted(&[ED]), &src),
+            vec![Identity::File("/h/.ssh/id_ed25519".to_string())]
         );
     }
 
     #[test]
-    fn a_wanted_key_without_a_local_file_is_agent_only() {
-        let locals = vec![local("id_ed25519.pub", "/home/u/.ssh/id_ed25519.pub", ED)];
-        let wanted = vec![AGENT.to_string(), ED.to_string()];
+    fn a_pub_without_a_private_key_needs_the_agent() {
+        let lone = KeySources {
+            pub_files: vec![pub_file("/h/.ssh/op.pub", AGENT, None)],
+            ..KeySources::default()
+        };
+        assert!(locate_identities(&wanted(&[AGENT]), &lone).is_empty());
+        let with_agent = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..lone
+        };
         assert_eq!(
-            match_identities(&wanted, &locals),
-            vec![
-                Identity::AgentOnly(AGENT.to_string()),
-                Identity::Local("/home/u/.ssh/id_ed25519.pub".to_string()),
-            ]
+            locate_identities(&wanted(&[AGENT]), &with_agent),
+            vec![Identity::File("/h/.ssh/op.pub".to_string())]
         );
+    }
+
+    #[test]
+    fn a_private_only_file_is_located_by_its_public_key() {
+        let src = KeySources {
+            private_only: vec![("/h/.ssh/id_ed25519".to_string(), ED.to_string())],
+            ..KeySources::default()
+        };
+        assert_eq!(
+            locate_identities(&wanted(&[ED]), &src),
+            vec![Identity::File("/h/.ssh/id_ed25519".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_key_only_the_agent_holds_is_written_out() {
+        let src = KeySources {
+            agent: vec![format!("{AGENT}-from-agent")],
+            ..KeySources::default()
+        };
+        let src = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..src
+        };
+        assert_eq!(
+            locate_identities(&wanted(&[AGENT]), &src),
+            vec![Identity::Agent(AGENT.to_string())]
+        );
+    }
+
+    #[test]
+    fn keys_that_cannot_be_located_are_dropped() {
+        let src = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..KeySources::default()
+        };
+        assert_eq!(
+            locate_identities(&wanted(&[ED, RSA, AGENT]), &src),
+            vec![Identity::Agent(AGENT.to_string())]
+        );
+        assert!(locate_identities(&wanted(&[ED, RSA]), &src).is_empty());
     }
 
     #[test]
     fn duplicate_and_malformed_wanted_keys_are_dropped() {
-        let wanted = vec![
+        let src = KeySources {
+            agent: vec![ED.to_string()],
+            ..KeySources::default()
+        };
+        let keys = vec![
             ED.to_string(),
             format!("  {ED}  "),
             "not a key".to_string(),
             "ssh-ed25519 AAAA\nInjected".to_string(),
-            "ssh-ed25519 AAAA bad\ncomment".to_string(),
             String::new(),
         ];
         assert_eq!(
-            match_identities(&wanted, &[]),
-            vec![Identity::AgentOnly(ED.to_string())]
+            locate_identities(&keys, &src),
+            vec![Identity::Agent(ED.to_string())]
+        );
+    }
+
+    /// An `openssh-key-v1` file around `blob`, its private part sealed with `cipher`.
+    fn openssh_private_key(blob: &[u8], cipher: &str) -> String {
+        fn string(out: &mut Vec<u8>, b: &[u8]) {
+            out.extend_from_slice(&(b.len() as u32).to_be_bytes());
+            out.extend_from_slice(b);
+        }
+        let mut raw = b"openssh-key-v1\0".to_vec();
+        string(&mut raw, cipher.as_bytes());
+        string(&mut raw, if cipher == "none" { b"none" } else { b"bcrypt" });
+        string(
+            &mut raw,
+            if cipher == "none" {
+                b""
+            } else {
+                b"salt-and-rounds"
+            },
+        );
+        raw.extend_from_slice(&1u32.to_be_bytes());
+        string(&mut raw, blob);
+        string(&mut raw, b"opaque private section");
+        let body = base64_encode(&raw);
+        let lines: Vec<&str> = body
+            .as_bytes()
+            .chunks(70)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        format!(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n",
+            lines.join("\n")
+        )
+    }
+
+    fn ed25519_blob() -> Vec<u8> {
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&11u32.to_be_bytes());
+        blob.extend_from_slice(b"ssh-ed25519");
+        blob.extend_from_slice(&32u32.to_be_bytes());
+        blob.extend_from_slice(&[7u8; 32]);
+        blob
+    }
+
+    #[test]
+    fn base64_round_trips() {
+        for data in [&b""[..], b"f", b"fo", b"foo", b"foob", b"fooba", b"foobar"] {
+            assert_eq!(base64_decode(&base64_encode(data)).unwrap(), data);
+        }
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+        assert!(base64_decode("not*base64").is_none());
+    }
+
+    #[test]
+    fn an_openssh_private_key_reveals_its_public_key_without_a_passphrase() {
+        let blob = ed25519_blob();
+        let expected = format!("ssh-ed25519 {}", base64_encode(&blob));
+        assert_eq!(
+            openssh_private_public_key(&openssh_private_key(&blob, "none")),
+            Some(expected.clone())
+        );
+        // Encrypted: the public key is still in the clear header.
+        assert_eq!(
+            openssh_private_public_key(&openssh_private_key(&blob, "aes256-ctr")),
+            Some(expected)
+        );
+    }
+
+    #[test]
+    fn other_files_have_no_readable_public_key() {
+        assert_eq!(openssh_private_public_key("Host *\n  User me\n"), None);
+        assert_eq!(
+            openssh_private_public_key(
+                "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n"
+            ),
+            None
+        );
+        assert_eq!(
+            openssh_private_public_key(
+                "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn private_only_files_are_found_and_paired_ones_skipped() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let blob = ed25519_blob();
+        fs::write(dir.join("lonely"), openssh_private_key(&blob, "none")).unwrap();
+        fs::write(dir.join("paired"), openssh_private_key(&blob, "none")).unwrap();
+        fs::write(dir.join("paired.pub"), ED).unwrap();
+        fs::write(dir.join("config"), "Host *\n").unwrap();
+        let found = read_private_only_keys(&dir);
+        assert_eq!(
+            found,
+            vec![(
+                dir.join("lonely").display().to_string(),
+                format!("ssh-ed25519 {}", base64_encode(&blob))
+            )]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_pub_file_knows_its_private_sibling() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-sib-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.pub"), ED).unwrap();
+        fs::write(dir.join("a"), "private").unwrap();
+        fs::write(dir.join("b.pub"), AGENT).unwrap();
+        assert_eq!(
+            private_sibling(&dir.join("a.pub").display().to_string()),
+            Some(dir.join("a").display().to_string())
+        );
+        assert_eq!(
+            private_sibling(&dir.join("b.pub").display().to_string()),
+            None
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn ssh_g(lines: &[&str]) -> String {
+        let mut out = String::from("user root\nhostname 1.2.3.4\nport 22\n");
+        for l in lines {
+            out.push_str(l);
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn ssh_g_without_identityagent_leaves_the_choice_to_the_environment() {
+        assert_eq!(parse_identity_agent(&ssh_g(&[])), AgentConfig::Unset);
+    }
+
+    #[test]
+    fn ssh_g_identityagent_values_are_read() {
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["identityagent none"])),
+            AgentConfig::Disabled
+        );
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["identityagent SSH_AUTH_SOCK"])),
+            AgentConfig::FromEnv
+        );
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["identityagent /home/u/.1password/agent.sock"])),
+            AgentConfig::Socket("/home/u/.1password/agent.sock".to_string())
+        );
+        // ssh -G prints a quoted path unquoted, spaces included.
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["IdentityAgent /a dir/agent.sock"])),
+            AgentConfig::Socket("/a dir/agent.sock".to_string())
+        );
+    }
+
+    #[test]
+    fn agent_paths_expand_like_ssh() {
+        let env = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_string());
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(
+            expand_agent_path("~/.1password/agent.sock", home, env),
+            Some("/home/u/.1password/agent.sock".to_string())
+        );
+        assert_eq!(
+            expand_agent_path("%d/agent.sock", home, env),
+            Some("/home/u/agent.sock".to_string())
+        );
+        assert_eq!(
+            expand_agent_path("${XDG_RUNTIME_DIR}/a.sock", home, env),
+            Some("/run/user/1000/a.sock".to_string())
+        );
+        assert_eq!(
+            expand_agent_path("/tmp/100%%.sock", home, env),
+            Some("/tmp/100%.sock".to_string())
+        );
+        // An unset variable or an unknown home can't be expanded.
+        assert_eq!(expand_agent_path("${NOPE}/a.sock", home, env), None);
+        assert_eq!(expand_agent_path("~/a.sock", None, env), None);
+    }
+
+    #[test]
+    fn the_agent_socket_follows_ssh_config_then_the_environment() {
+        let env_sock = Some("/tmp/env.sock".to_string());
+        let home = Some(Path::new("/home/u"));
+        let no_env = |_: &str| None;
+        let pick = |cfg: AgentConfig, env: Option<String>| agent_socket(&cfg, env, home, no_env);
+        assert_eq!(
+            pick(AgentConfig::Unset, env_sock.clone()),
+            Some("/tmp/env.sock".to_string())
+        );
+        assert_eq!(pick(AgentConfig::Unset, None), None);
+        assert_eq!(pick(AgentConfig::Disabled, env_sock.clone()), None);
+        assert_eq!(
+            pick(AgentConfig::FromEnv, env_sock.clone()),
+            Some("/tmp/env.sock".to_string())
+        );
+        assert_eq!(
+            pick(
+                AgentConfig::Socket("~/.1password/agent.sock".to_string()),
+                None
+            ),
+            Some("/home/u/.1password/agent.sock".to_string())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_overruns_its_timeout_is_given_up() {
+        let started = std::time::Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("5");
+        assert_eq!(output_within(slow, Duration::from_millis(200)), None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let mut quick = Command::new("echo");
+        quick.arg("hi");
+        assert_eq!(
+            output_within(quick, Duration::from_secs(3)),
+            Some("hi\n".to_string())
+        );
+    }
+
+    #[test]
+    fn agent_listing_keeps_key_lines_only() {
+        assert_eq!(
+            parse_agent_listing(&format!("{ED}\n{AGENT}\n")),
+            vec![ED.to_string(), AGENT.to_string()]
+        );
+        assert!(parse_agent_listing("The agent has no identities.\n").is_empty());
+    }
+
+    #[test]
+    fn a_cache_folder_that_cannot_be_made_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-nocache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let blocker = dir.join("not-a-dir");
+        fs::write(&blocker, "file").unwrap();
+        let src = KeySources {
+            agent: vec![AGENT.to_string()],
+            ..KeySources::default()
+        };
+        let wanted = vec![AGENT.to_string()];
+        assert!(resolve_identity_paths_with(&wanted, &src, Some(&blocker.join("cache"))).is_err());
+        assert!(resolve_identity_paths_with(&wanted, &src, None).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn identities_that_cannot_be_prepared_fall_back_to_plain_ssh() {
+        assert!(paths_or_plain(Err("no cache folder".to_string())).is_empty());
+        assert_eq!(
+            paths_or_plain(Ok(vec!["/k".to_string()])),
+            vec!["/k".to_string()]
         );
     }
 
@@ -636,7 +1300,7 @@ mod tests {
     }
 
     #[test]
-    fn ssh_args_end_with_the_target_after_a_separator() {
+    fn ssh_args_end_with_the_target() {
         let paths = vec!["/a/id.pub".to_string()];
         assert_eq!(
             ssh_args(&paths, "root@1.2.3.4"),
@@ -645,11 +1309,62 @@ mod tests {
                 "/a/id.pub",
                 "-o",
                 "IdentitiesOnly=yes",
-                "--",
                 "root@1.2.3.4"
             ]
         );
-        assert_eq!(ssh_args(&[], "root@1.2.3.4"), vec!["--", "root@1.2.3.4"]);
+        assert_eq!(ssh_args(&[], "root@1.2.3.4"), vec!["root@1.2.3.4"]);
+    }
+
+    #[test]
+    fn open_and_copy_use_the_same_arguments() {
+        let paths = vec!["/home/John Smith/.ssh/id".to_string()];
+        let argv = ssh_invocation(Quoting::Posix, &paths, "root@1.2.3.4");
+        let open = linux_terminal_argv(&["-e"], &argv);
+        assert_eq!(&open[5..], &argv[..]);
+        assert_eq!(
+            ssh_command_line_for(Quoting::Posix, &paths, "root@1.2.3.4"),
+            format!(
+                "ssh {}",
+                argv.iter()
+                    .map(|a| shell_quote(a))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        );
+    }
+
+    #[test]
+    fn windows_open_runs_exactly_the_copied_command() {
+        for paths in [
+            vec![],
+            vec![r"C:\Users\R&D\.ssh\id".to_string()],
+            vec![r"C:\Users\100%off\.ssh\id".to_string()],
+        ] {
+            assert_eq!(
+                windows_console_command(&paths, "root@1.2.3.4"),
+                format!(
+                    "title FleetDeck SSH& {}",
+                    ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4")
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn windows_copy_drops_identities_open_cannot_pass() {
+        let paths = vec![
+            r"C:\Users\ann\.ssh\ok".to_string(),
+            r"C:\Users\100%off\.ssh\id".to_string(),
+        ];
+        assert_eq!(
+            ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4"),
+            "ssh root@1.2.3.4"
+        );
+        // POSIX shells don't expand %, so nothing is dropped there.
+        assert_eq!(
+            ssh_invocation(Quoting::Posix, &paths, "root@1.2.3.4").len(),
+            7
+        );
     }
 
     #[test]
@@ -682,6 +1397,13 @@ mod tests {
     }
 
     #[test]
+    fn windows_quotes_paths_with_commas() {
+        // PowerShell reads an unquoted comma as an array separator.
+        assert_eq!(win_quote(r"C:\a,b\id"), r#""C:\a,b\id""#);
+        assert_eq!(win_quote(r"C:\ab\id"), r"C:\ab\id");
+    }
+
+    #[test]
     fn windows_command_line_never_uses_single_quotes() {
         let paths = vec![r"C:\Users\O'Neil\.ssh\id".to_string()];
         let line = ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4");
@@ -705,12 +1427,12 @@ mod tests {
         let paths = vec![r"C:\Users\R&D\.ssh\id_ed25519".to_string()];
         assert_eq!(
             windows_console_command(&paths, "root@1.2.3.4"),
-            r#"title FleetDeck SSH& ssh -i "C:\Users\R&D\.ssh\id_ed25519" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+            r#"title FleetDeck SSH& ssh -i "C:\Users\R&D\.ssh\id_ed25519" -o IdentitiesOnly=yes root@1.2.3.4"#
         );
         let paths = vec![r"C:\Users\a|b^c<d>e\.ssh\k".to_string()];
         assert_eq!(
             windows_console_command(&paths, "root@1.2.3.4"),
-            r#"title FleetDeck SSH& ssh -i "C:\Users\a|b^c<d>e\.ssh\k" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+            r#"title FleetDeck SSH& ssh -i "C:\Users\a|b^c<d>e\.ssh\k" -o IdentitiesOnly=yes root@1.2.3.4"#
         );
     }
 
@@ -723,7 +1445,7 @@ mod tests {
         ];
         assert_eq!(
             windows_console_command(&paths, "root@1.2.3.4"),
-            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+            "title FleetDeck SSH& ssh root@1.2.3.4"
         );
     }
 
@@ -731,7 +1453,7 @@ mod tests {
     fn windows_console_without_identities_is_plain_ssh() {
         assert_eq!(
             windows_console_command(&[], "root@1.2.3.4"),
-            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+            "title FleetDeck SSH& ssh root@1.2.3.4"
         );
     }
 
@@ -743,28 +1465,6 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.starts_with("fleetdeck-") && a.ends_with(".pub"));
         assert_ne!(a, agent_key_file_name(ED).unwrap());
-    }
-
-    #[test]
-    fn a_local_key_uses_its_private_file_when_it_exists() {
-        let dir = std::env::temp_dir().join(format!("fd-ssh-priv-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let with_private = dir.join("id_ed25519.pub");
-        fs::write(&with_private, ED).unwrap();
-        fs::write(dir.join("id_ed25519"), "private").unwrap();
-        let pub_only = dir.join("op.pub");
-        fs::write(&pub_only, AGENT).unwrap();
-
-        assert_eq!(
-            identity_file(&with_private.display().to_string()),
-            dir.join("id_ed25519").display().to_string()
-        );
-        assert_eq!(
-            identity_file(&pub_only.display().to_string()),
-            pub_only.display().to_string()
-        );
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -818,6 +1518,9 @@ mod tests {
         assert_eq!(validate_target("1.2.3.4", "root").unwrap(), "root@1.2.3.4");
         assert!(validate_target("1.2.3.4;rm", "root").is_err());
         assert!(validate_target("1.2.3.4", "ro ot").is_err());
+        // A leading `-` would read as an ssh option (no `--` is passed).
+        assert!(validate_target("-oProxyCommand", "root").is_err());
+        assert!(validate_target("1.2.3.4", "-v").is_err());
     }
 
     #[test]

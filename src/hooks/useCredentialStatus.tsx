@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { configuredAccounts } from "@/lib/accounts";
+import { createFocusRefresher } from "@/lib/credentials";
 import type { AccountOption } from "@/lib/providerCatalog";
 import { type CredentialStatus, listCredentialStatus } from "@/lib/tauri";
 
@@ -41,6 +42,13 @@ export function CredentialStatusProvider({
   }, []);
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+  // Re-read when the window regains focus (at most every 5 s), so a keyring
+  // unlocked after startup shows its providers without a restart.
+  useEffect(() => {
+    const onFocus = createFocusRefresher(refresh, 5_000);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
   const value = useMemo(() => ({ statuses, refresh }), [statuses, refresh]);
   return (

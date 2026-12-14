@@ -37,6 +37,7 @@ import { INSTANCE_ADOPT_KINDS } from "@/lib/adopt";
 import { copyText } from "@/lib/clipboard";
 import { formatMoney, formatRelativeTime } from "@/lib/currency";
 import { runWithToast } from "@/lib/feedback";
+import { catalogArgsFor, launchAccountChosen } from "@/lib/launch";
 import {
   BASE_OS_IMAGES,
   formatLocationName,
@@ -278,7 +279,10 @@ export function InstancesPage({
     setServerType(getDefaultServerType(firstAccount));
   }, [accountOffered, firstAccount]);
 
-  const accountCatalog = useQuery(api.infrastructure.readCatalog, { account });
+  const accountCatalog = useQuery(
+    api.infrastructure.readCatalog,
+    catalogArgsFor(account),
+  );
   const catalogTypes = accountCatalog?.types ?? [];
   const catalogLocations = accountCatalog?.locations ?? [];
   const locationOptions = useMemo(
@@ -591,7 +595,11 @@ export function InstancesPage({
                 variant="primary"
                 size="sm"
                 disabled={
-                  submitting || noProviders || !name.trim() || !nameValid
+                  submitting ||
+                  noProviders ||
+                  !launchAccountChosen({ mode, account }) ||
+                  !name.trim() ||
+                  !nameValid
                 }
                 onClick={() => void handleLaunch()}
               >
