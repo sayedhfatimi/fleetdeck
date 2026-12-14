@@ -144,6 +144,7 @@ fn identity_args(paths: &[String]) -> Vec<String> {
 }
 
 /// ssh's full argument list: the identity options, then `-- <target>`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn ssh_args(paths: &[String], target: &str) -> Vec<String> {
     let mut args = identity_args(paths);
     args.push("--".to_string());
@@ -209,6 +210,29 @@ pub fn ssh_command_line_for(quoting: Quoting, paths: &[String], target: &str) ->
     words.extend(identity_args(paths).iter().map(|a| quoting.quote(a)));
     words.push(target.to_string());
     words.join(" ")
+}
+
+/// The command line Open SSH hands to `cmd /K` on Windows, which cmd parses
+/// once: every path is double-quoted, so `&`, `|`, `<`, `>` and `^` in it
+/// stay literal. cmd still expands `%VAR%` inside quotes, so if any path
+/// holds a `%` (or a `"`), no identity is passed at all and ssh runs as it
+/// did before FleetDeck chose keys.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_console_command(paths: &[String], target: &str) -> String {
+    let quotable = paths.iter().all(|p| !p.contains(['%', '"']));
+    let paths: &[String] = if quotable { paths } else { &[] };
+    let mut words = vec!["ssh".to_string()];
+    for path in paths {
+        words.push("-i".to_string());
+        words.push(format!("\"{path}\""));
+    }
+    if !paths.is_empty() {
+        words.push("-o".to_string());
+        words.push("IdentitiesOnly=yes".to_string());
+    }
+    words.push("--".to_string());
+    words.push(target.to_string());
+    format!("title FleetDeck SSH& {}", words.join(" "))
 }
 
 /// The POSIX-shell command line (macOS's Terminal runs it through a shell).
@@ -388,9 +412,14 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // A new console running `cmd /K`, which keeps the window open after
+        // ssh exits. The line is passed raw so cmd parses it exactly once.
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
         Command::new("cmd")
-            .args(["/C", "start", "FleetDeck SSH", "cmd", "/K", "ssh"])
-            .args(ssh_args(&paths, &target))
+            .creation_flags(CREATE_NEW_CONSOLE)
+            .raw_arg("/K")
+            .raw_arg(windows_console_command(&paths, &target))
             .spawn()
             .map_err(|e| e.to_string())?;
         return Ok(());
@@ -651,6 +680,41 @@ mod tests {
         assert_eq!(
             ssh_command_line_for(Quoting::Posix, &paths, "root@1.2.3.4"),
             "ssh -i /home/u/.ssh/id_ed25519 -o IdentitiesOnly=yes root@1.2.3.4"
+        );
+    }
+
+    #[test]
+    fn windows_console_quotes_cmd_metacharacters() {
+        let paths = vec![r"C:\Users\R&D\.ssh\id_ed25519".to_string()];
+        assert_eq!(
+            windows_console_command(&paths, "root@1.2.3.4"),
+            r#"title FleetDeck SSH& ssh -i "C:\Users\R&D\.ssh\id_ed25519" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+        );
+        let paths = vec![r"C:\Users\a|b^c<d>e\.ssh\k".to_string()];
+        assert_eq!(
+            windows_console_command(&paths, "root@1.2.3.4"),
+            r#"title FleetDeck SSH& ssh -i "C:\Users\a|b^c<d>e\.ssh\k" -o IdentitiesOnly=yes -- root@1.2.3.4"#
+        );
+    }
+
+    #[test]
+    fn windows_console_drops_identities_it_cannot_quote() {
+        // cmd expands %VAR% even inside quotes: fall back to plain ssh.
+        let paths = vec![
+            r"C:\Users\ann\.ssh\ok".to_string(),
+            r"C:\Users\100%off\.ssh\id".to_string(),
+        ];
+        assert_eq!(
+            windows_console_command(&paths, "root@1.2.3.4"),
+            "title FleetDeck SSH& ssh -- root@1.2.3.4"
+        );
+    }
+
+    #[test]
+    fn windows_console_without_identities_is_plain_ssh() {
+        assert_eq!(
+            windows_console_command(&[], "root@1.2.3.4"),
+            "title FleetDeck SSH& ssh -- root@1.2.3.4"
         );
     }
 
