@@ -296,9 +296,12 @@ impl Cached {
     }
 }
 
-/// Test-only hook run after each account of a forced read.
+/// Test-only hook run after each account of a forced read, and with
+/// `FORCED_ARRIVED` once a forced read has recorded what it saw on arrival.
 #[cfg(test)]
 type ForcedHook = Arc<dyn Fn(&str) + Send + Sync>;
+#[cfg(test)]
+const FORCED_ARRIVED: &str = "<arrived>";
 
 /// The last finished forced status read.
 #[derive(Default)]
@@ -648,11 +651,17 @@ impl KeyringStore {
     }
 
     /// A forced status read, single-flight per store: one that arrives while
-    /// another is in progress waits for it and returns its result, rather than
-    /// queueing a second full read (and a second round of prompts).
+    /// another is in progress waits for it, then returns its result if that read
+    /// started at or after the last save or remove this one saw on arrival (the
+    /// write counter); otherwise it reads the keyring itself, so a save or remove
+    /// that landed mid-read is never hidden by a stale result.
     fn forced_status(&self) -> Vec<CredentialStatus> {
         let seen_finished = self.forced_lock().finished;
         let seen_write = self.writes.load(Ordering::SeqCst);
+        #[cfg(test)]
+        if let Some(hook) = &self.forced_hook {
+            hook(FORCED_ARRIVED);
+        }
         let _flight = self
             .forced_flight
             .lock()
@@ -1899,9 +1908,16 @@ mod tests {
         use std::sync::mpsc::channel;
         let (read_tx, read_rx) = channel::<()>();
         let (go_tx, go_rx) = channel::<()>();
-        let (read_tx, go_rx) = (Mutex::new(read_tx), Mutex::new(go_rx));
+        let (arrived_tx, arrived_rx) = channel::<()>();
+        let (read_tx, go_rx, arrived_tx) = (
+            Mutex::new(read_tx),
+            Mutex::new(go_rx),
+            Mutex::new(arrived_tx),
+        );
         let store = store.with_forced_hook(Arc::new(move |account: &str| {
-            if account == "hetzner" {
+            if account == FORCED_ARRIVED {
+                arrived_tx.lock().unwrap().send(()).unwrap();
+            } else if account == "hetzner" {
                 read_tx.lock().unwrap().send(()).unwrap();
                 go_rx.lock().unwrap().recv().unwrap();
             }
@@ -1910,6 +1926,7 @@ mod tests {
             let store = store.clone();
             std::thread::spawn(move || store.list_status(true))
         };
+        arrived_rx.recv().unwrap();
         read_rx.recv().unwrap();
         // A has read hetzner and is still in progress: the write lands now.
         write(&store);
@@ -1917,8 +1934,14 @@ mod tests {
             let store = store.clone();
             std::thread::spawn(move || store.list_status(true))
         };
-        // B has arrived and waits for A; let A finish.
-        std::thread::sleep(Duration::from_millis(150));
+        // B has recorded what it saw on arrival while A is still paused, so B
+        // waits for A and the reuse check really runs.
+        arrived_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("B arrived while A was in progress");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!a.is_finished(), "A is still paused");
+        assert!(!b.is_finished(), "B is waiting for A");
         go_tx.send(()).unwrap();
         // B's own read (if it does one) passes the hook too.
         let _ = read_rx.recv_timeout(Duration::from_secs(5));

@@ -279,8 +279,8 @@ fn parse_agent_listing(out: &str) -> Vec<String> {
 const AGENT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// The environment's Unicode variables (`std::env::vars` panics on any
-/// other). Variables that aren't Unicode are left to the child as they are:
-/// the AppImage fixes only look at Unicode ones.
+/// other). Only the Windows path uses it: on Unix `child_env_fixes` cleans
+/// every variable as bytes, Unicode or not.
 #[cfg_attr(unix, allow(dead_code))]
 fn unicode_vars(
     vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
@@ -838,19 +838,28 @@ fn appimage_fixes_bytes(vars: &[(Vec<u8>, Vec<u8>)]) -> Vec<(Vec<u8>, Option<Vec
     else {
         return Vec::new();
     };
-    let contains = |hay: &[u8]| hay.windows(appdir.len()).any(|w| w == appdir.as_slice());
+    // An entry belongs to the AppImage when it is APPDIR or under it
+    // (APPDIR + "/"): /tmp/.mount_abcd is not inside /tmp/.mount_abc.
+    let root: &[u8] = match appdir.as_slice() {
+        [rest @ .., b'/'] if !rest.is_empty() => rest,
+        whole => whole,
+    };
+    let under = |entry: &[u8]| {
+        entry == root || (entry.starts_with(root) && entry.get(root.len()) == Some(&b'/'))
+    };
+    let mentions = |value: &[u8]| value.split(|b| *b == b':').any(under);
     let mut fixes: Vec<(Vec<u8>, Option<Vec<u8>>)> = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"]
         .iter()
         .map(|s| (s.as_bytes().to_vec(), None))
         .collect();
     for (k, v) in vars {
-        if !contains(v) || fixes.iter().any(|(n, _)| n == k) {
+        if !mentions(v) || fixes.iter().any(|(n, _)| n == k) {
             continue;
         }
         let fixed = if v.contains(&b':') {
             let kept: Vec<&[u8]> = v
                 .split(|b| *b == b':')
-                .filter(|e| !e.is_empty() && !e.starts_with(appdir))
+                .filter(|e| !e.is_empty() && !under(e))
                 .collect();
             if kept.is_empty() {
                 None
@@ -1541,6 +1550,26 @@ mod tests {
         assert_eq!(fix("LD_LIBRARY_PATH"), Some(Some(os(b"/home/\xfe/lib"))));
         assert_eq!(fix("PATH"), Some(Some(os(b"/usr/bin"))));
         assert_eq!(fix("HOME"), None);
+    }
+
+    #[test]
+    fn appdir_matches_on_path_boundaries_only() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_abc"),
+            (
+                "PATH",
+                "/tmp/.mount_abcd/bin:/tmp/.mount_abc/usr/bin:/tmp/.mount_abc:/usr/bin",
+            ),
+            ("OTHER", "/tmp/.mount_abcd/x"),
+            ("SINGLE", "/tmp/.mount_abc/usr/share"),
+        ]);
+        let fixes = appimage_env_fixes(&vars);
+        assert_eq!(
+            fix_for(&fixes, "PATH"),
+            Some(&Some("/tmp/.mount_abcd/bin:/usr/bin".to_string()))
+        );
+        assert_eq!(fix_for(&fixes, "OTHER"), None, "another mount is not ours");
+        assert_eq!(fix_for(&fixes, "SINGLE"), Some(&None));
     }
 
     #[test]
