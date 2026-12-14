@@ -22,6 +22,10 @@ pub enum KeyringError {
     /// UTF-16 units of the credential's JSON; the limit is `MAX_CHUNKS` chunks.
     #[error("credential too large to store: {0} characters, limit 64,000")]
     TooLarge(usize),
+    /// An earlier read of this account failed (e.g. a denied keyring prompt);
+    /// served from the session cache until a forced status read, save or remove.
+    #[error("keyring unavailable: {0}")]
+    Unavailable(String),
 }
 
 /// Longest value written to one keyring entry, in UTF-16 units: under keyring's
@@ -247,12 +251,42 @@ impl SecretBackend for OsBackend {
     }
 }
 
+/// One account's cached read.
+#[derive(Clone)]
+enum Cached {
+    Present(ProviderCredentials),
+    Absent,
+    /// The read failed (a denied prompt, a locked keyring, a corrupt value):
+    /// kept so reads don't prompt again until a forced read, save or remove.
+    Unavailable(String),
+}
+
+impl Cached {
+    fn of(read: &Result<Option<ProviderCredentials>, KeyringError>) -> Self {
+        match read {
+            Ok(Some(creds)) => Cached::Present(creds.clone()),
+            Ok(None) => Cached::Absent,
+            Err(err) => Cached::Unavailable(err.to_string()),
+        }
+    }
+
+    fn to_result(&self) -> Result<Option<ProviderCredentials>, KeyringError> {
+        match self {
+            Cached::Present(creds) => Ok(Some(creds.clone())),
+            Cached::Absent => Ok(None),
+            Cached::Unavailable(reason) => Err(KeyringError::Unavailable(reason.clone())),
+        }
+    }
+}
+
 /// Thread-safe OS Keyring wrapper with an in-memory unlocked session cache
 /// so macOS Keychain / Linux Secret Service don't prompt on every provider call.
+/// Failed reads are cached too, so a denied prompt isn't shown again by every
+/// status refresh.
 #[derive(Clone)]
 pub struct KeyringStore {
     backend: Arc<dyn SecretBackend>,
-    cache: Arc<RwLock<HashMap<String, Option<ProviderCredentials>>>>,
+    cache: Arc<RwLock<HashMap<String, Cached>>>,
     storage_lock: Arc<Mutex<()>>,
 }
 
@@ -293,6 +327,21 @@ impl KeyringStore {
         creds: ProviderCredentials,
     ) -> Result<CredentialStatus, KeyringError> {
         Self::validate_account(account)?;
+        let result = self.store_provider(account, creds);
+        if result.is_err() {
+            // Whatever is stored now, the next read asks the keyring again.
+            if let Ok(mut guard) = self.cache.write() {
+                guard.remove(account);
+            }
+        }
+        result
+    }
+
+    fn store_provider(
+        &self,
+        account: &str,
+        creds: ProviderCredentials,
+    ) -> Result<CredentialStatus, KeyringError> {
         let json = serde_json::to_string(&creds)?;
         let units = utf16_len(&json);
         if units > MAX_CHUNKS * CHUNK_MAX_UTF16_UNITS {
@@ -351,7 +400,7 @@ impl KeyringStore {
 
         let fingerprint = creds.fingerprint();
         if let Ok(mut guard) = self.cache.write() {
-            guard.insert(account.to_string(), Some(creds));
+            guard.insert(account.to_string(), Cached::Present(creds));
         }
 
         Ok(CredentialStatus {
@@ -387,7 +436,7 @@ impl KeyringStore {
         }
         if let Ok(mut guard) = self.cache.write() {
             match result {
-                Ok(()) => guard.insert(account.to_string(), None),
+                Ok(()) => guard.insert(account.to_string(), Cached::Absent),
                 Err(_) => guard.remove(account),
             };
         }
@@ -396,22 +445,26 @@ impl KeyringStore {
 
     /// Reads a credential, from the session cache when present. A chunked credential
     /// with a missing chunk, a wrong length or a malformed header is an error, never
-    /// `Ok(None)`.
+    /// `Ok(None)`. A failed read is cached and served as `Unavailable` until a forced
+    /// status read, a save or a remove.
     pub fn get_provider(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
         Self::validate_account(account)?;
         if let Ok(guard) = self.cache.read() {
             if let Some(cached) = guard.get(account) {
-                return Ok(cached.clone());
+                return cached.to_result();
             }
         }
+        self.read_and_cache(account)
+    }
 
+    /// Reads the keyring (never the cache) and caches the outcome.
+    fn read_and_cache(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
         let _guard = self.lock_storage();
-        let found = self.read_provider(account)?;
-
+        let found = self.read_provider(account);
         if let Ok(mut guard) = self.cache.write() {
-            guard.insert(account.to_string(), found.clone());
+            guard.insert(account.to_string(), Cached::of(&found));
         }
-        Ok(found)
+        found
     }
 
     fn read_provider(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
@@ -486,20 +539,29 @@ impl KeyringStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn list_status(&self) -> Vec<CredentialStatus> {
+    /// Each account's status. Unforced, it is served from the session cache where
+    /// it can be (so no prompt); `force` reads the keyring again and replaces it.
+    pub fn list_status(&self, force: bool) -> Vec<CredentialStatus> {
         SUPPORTED_ACCOUNTS
             .iter()
-            .map(|account| match self.get_provider(account) {
-                Ok(Some(creds)) => CredentialStatus {
-                    account: (*account).to_string(),
-                    configured: true,
-                    fingerprint: Some(creds.fingerprint()),
-                },
-                _ => CredentialStatus {
-                    account: (*account).to_string(),
-                    configured: false,
-                    fingerprint: None,
-                },
+            .map(|account| {
+                let read = if force {
+                    self.read_and_cache(account)
+                } else {
+                    self.get_provider(account)
+                };
+                match read {
+                    Ok(Some(creds)) => CredentialStatus {
+                        account: (*account).to_string(),
+                        configured: true,
+                        fingerprint: Some(creds.fingerprint()),
+                    },
+                    _ => CredentialStatus {
+                        account: (*account).to_string(),
+                        configured: false,
+                        fingerprint: None,
+                    },
+                }
             })
             .collect()
     }
@@ -545,6 +607,7 @@ pub(crate) mod test_support {
         /// (sets left until the failing one, whether that set writes before failing)
         fail_set_in: Mutex<Option<(usize, bool)>>,
         failing_gets: Mutex<HashSet<String>>,
+        get_calls: AtomicUsize,
         delete_calls: AtomicUsize,
         /// Deletes left until the failing one.
         fail_delete_in: Mutex<Option<usize>>,
@@ -574,6 +637,16 @@ pub(crate) mod test_support {
         }
 
         /// The n-th `delete` from now (1 = the next one) fails without deleting.
+        /// Reads of `key` work again.
+        pub(crate) fn allow_gets_of(&self, key: &str) {
+            self.failing_gets.lock().unwrap().remove(key);
+        }
+
+        /// How many `get`s reached the backend (each would be an OS prompt).
+        pub(crate) fn get_calls(&self) -> usize {
+            self.get_calls.load(Ordering::SeqCst)
+        }
+
         pub(crate) fn fail_nth_delete(&self, n: usize) {
             assert!(n >= 1);
             *self.fail_delete_in.lock().unwrap() = Some(n);
@@ -608,6 +681,7 @@ pub(crate) mod test_support {
 
     impl SecretBackend for MemoryBackend {
         fn get(&self, key: &str) -> Result<Option<String>, KeyringError> {
+            self.get_calls.fetch_add(1, Ordering::SeqCst);
             if self.failing_gets.lock().unwrap().contains(key) {
                 return Err(KeyringError::Backend(format!(
                     "injected failure reading {key}"
@@ -969,7 +1043,7 @@ mod tests {
             assert_eq!(json_of(&read), json_of(&f.creds), "{}", f.label);
             assert_eq!(read.fingerprint(), f.fingerprint, "{}", f.label);
             let listed = fresh
-                .list_status()
+                .list_status(false)
                 .into_iter()
                 .find(|s| s.account == f.account)
                 .unwrap();
@@ -1303,7 +1377,7 @@ mod tests {
         assert!(matches!(err, KeyringError::Corrupt(_)), "{err}");
         // Settings keeps showing an unreadable credential as not configured.
         let status = store
-            .list_status()
+            .list_status(false)
             .into_iter()
             .find(|s| s.account == "gcp")
             .unwrap();
@@ -1472,7 +1546,7 @@ mod tests {
         let fresh = KeyringStore::with_backend(backend);
         assert!(fresh.get_provider("gcp").unwrap().is_none());
         let status = fresh
-            .list_status()
+            .list_status(false)
             .into_iter()
             .find(|s| s.account == "gcp")
             .unwrap();
@@ -1504,6 +1578,94 @@ mod tests {
         assert!(store.get_provider("gcp").unwrap().is_none());
         // Deleting again is fine.
         store.delete_provider("gcp").unwrap();
+    }
+
+    fn gcp_status(store: &KeyringStore, force: bool) -> CredentialStatus {
+        store
+            .list_status(force)
+            .into_iter()
+            .find(|s| s.account == "gcp")
+            .unwrap()
+    }
+
+    #[test]
+    fn a_failed_read_is_cached_so_it_does_not_prompt_again() {
+        let (backend, _, _) = stored_chunked_gcp();
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_gets_of("provider:gcp");
+        assert!(store.get_provider("gcp").is_err());
+        let gets = backend.get_calls();
+        // A denied prompt is not asked again by reads, nor by unforced status.
+        let err = store.get_provider("gcp").unwrap_err();
+        assert!(matches!(err, KeyringError::Unavailable(_)), "{err}");
+        assert!(!gcp_status(&store, false).configured);
+        assert_eq!(
+            backend.get_calls() - gets,
+            5,
+            "only the other five accounts were read"
+        );
+        let gets = backend.get_calls();
+        assert!(!gcp_status(&store, false).configured);
+        assert_eq!(backend.get_calls(), gets, "every account is cached now");
+    }
+
+    #[test]
+    fn a_forced_status_read_bypasses_and_replaces_the_cache() {
+        let (backend, _, _) = stored_chunked_gcp();
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_gets_of("provider:gcp");
+        assert!(!gcp_status(&store, false).configured);
+        // Still failing: forcing asks again and stays unavailable.
+        let gets = backend.get_calls();
+        assert!(!gcp_status(&store, true).configured);
+        assert!(backend.get_calls() > gets);
+        assert!(store.get_provider("gcp").is_err());
+        // Unlocked: forcing reads it and the cache now serves it.
+        backend.allow_gets_of("provider:gcp");
+        assert!(
+            !gcp_status(&store, false).configured,
+            "unforced: still cached"
+        );
+        assert!(gcp_status(&store, true).configured);
+        let gets = backend.get_calls();
+        assert!(store.get_provider("gcp").unwrap().is_some());
+        assert_eq!(backend.get_calls(), gets);
+    }
+
+    #[test]
+    fn save_and_remove_clear_a_cached_failure() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_gets_of("provider:gcp");
+        assert!(store.get_provider("gcp").is_err());
+        backend.allow_gets_of("provider:gcp");
+        store.set_provider("gcp", sa_with_project().creds).unwrap();
+        assert!(store.get_provider("gcp").unwrap().is_some());
+
+        backend.fail_gets_of("provider:gcp");
+        let fresh = KeyringStore::with_backend(backend.clone());
+        assert!(fresh.get_provider("gcp").is_err());
+        backend.allow_gets_of("provider:gcp");
+        fresh.delete_provider("gcp").unwrap();
+        assert!(fresh.get_provider("gcp").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_failed_save_clears_the_cached_value() {
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_gets_of("provider:gcp");
+        assert!(store.get_provider("gcp").is_err());
+        backend.allow_gets_of("provider:gcp");
+        backend.fail_nth_set(1);
+        let small = ProviderCredentials::Token {
+            token: "small-token".to_string(),
+        };
+        assert!(store.set_provider("gcp", small).is_err());
+        // The failure isn't served from cache any more: the next read asks.
+        let gets = backend.get_calls();
+        assert!(store.get_provider("gcp").unwrap().is_none());
+        assert!(backend.get_calls() > gets);
     }
 
     #[test]

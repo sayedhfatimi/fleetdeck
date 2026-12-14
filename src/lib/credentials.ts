@@ -52,19 +52,25 @@ export async function removeCredential(
 }
 
 /**
- * A window-focus handler that re-reads the keyring status at most once per
- * `minGapMs` (a keyring unlocked meanwhile shows up when the user returns).
+ * A window-focus handler that re-reads the keyring status (unforced, so from
+ * the session cache, without a prompt): never while a read is in flight, and
+ * not again until `minGapMs` after the last read finished.
  */
 export function createFocusRefresher(
   refresh: () => Promise<void>,
   minGapMs: number,
   now: () => number = Date.now,
 ): () => void {
-  let last = Number.NEGATIVE_INFINITY;
+  let inFlight = false;
+  let lastDone = Number.NEGATIVE_INFINITY;
   return () => {
-    const t = now();
-    if (t - last < minGapMs) return;
-    last = t;
-    void refresh();
+    if (inFlight || now() - lastDone < minGapMs) return;
+    inFlight = true;
+    void refresh()
+      .catch(() => {})
+      .finally(() => {
+        inFlight = false;
+        lastDone = now();
+      });
   };
 }

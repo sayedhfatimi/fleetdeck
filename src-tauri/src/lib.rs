@@ -60,8 +60,8 @@ fn delete_provider_credential(state: State<'_, AppState>, account: String) -> Re
 }
 
 #[tauri::command]
-fn list_credential_status(state: State<'_, AppState>) -> Vec<CredentialStatus> {
-    state.keyring.list_status()
+fn list_credential_status(state: State<'_, AppState>, force: Option<bool>) -> Vec<CredentialStatus> {
+    state.keyring.list_status(force.unwrap_or(false))
 }
 
 #[tauri::command]

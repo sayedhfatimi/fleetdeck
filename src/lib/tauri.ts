@@ -59,7 +59,14 @@ export async function getBackendConfig(): Promise<BackendConfig> {
   return await invoke<BackendConfig>("get_backend_config");
 }
 
-export async function listCredentialStatus(): Promise<CredentialStatus[]> {
+/**
+ * Each provider's keyring status. Unforced, the app's session cache answers
+ * where it can (no OS prompt, also for a read that failed before); `force`
+ * reads the keyring again.
+ */
+export async function listCredentialStatus(
+  force = false,
+): Promise<CredentialStatus[]> {
   if (!isTauriRuntime()) {
     return ["hetzner", "aws", "gcp", "vultr", "linode", "digitalocean"].map(
       (account) => ({
@@ -69,7 +76,7 @@ export async function listCredentialStatus(): Promise<CredentialStatus[]> {
       }),
     );
   }
-  return await invoke<CredentialStatus[]>("list_credential_status");
+  return await invoke<CredentialStatus[]>("list_credential_status", { force });
 }
 
 export async function setProviderCredential(

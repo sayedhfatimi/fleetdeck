@@ -101,7 +101,7 @@ export function SettingsPage({
   // Re-read the keyring whenever Providers is shown: it may have been locked
   // (or its unlock prompt dismissed) when the app started.
   useEffect(() => {
-    if (tab === "providers") void refreshCredentialStatus();
+    if (tab === "providers") void refreshCredentialStatus(true);
   }, [tab, refreshCredentialStatus]);
   const [editingProviderId, setEditingProviderId] = useState<string | null>(
     null,
@@ -195,7 +195,7 @@ export function SettingsPage({
         {
           set: setProviderCredential,
           updateConfig: updateProviderConfig,
-          refresh: credentialStatus.refresh,
+          refresh: () => credentialStatus.refresh(true),
         },
         accountId,
         payload,
@@ -218,7 +218,7 @@ export function SettingsPage({
         {
           remove: deleteProviderCredential,
           updateConfig: updateProviderConfig,
-          refresh: credentialStatus.refresh,
+          refresh: () => credentialStatus.refresh(true),
         },
         accountId,
       );

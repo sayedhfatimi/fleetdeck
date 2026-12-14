@@ -16,7 +16,11 @@ export function NoProvidersState({ what }: { what: string }) {
       description={`Add a provider's API key in Settings → Providers to ${what}.`}
       action={
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={() => void refresh()}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void refresh(true)}
+          >
             Check again
           </Button>
           <Button

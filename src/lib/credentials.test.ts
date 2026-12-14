@@ -72,15 +72,52 @@ describe("removeCredential", () => {
 });
 
 describe("createFocusRefresher", () => {
-  it("re-reads on focus at most once per interval", () => {
-    let now = 0;
-    const refresh = vi.fn(async () => {});
-    const onFocus = createFocusRefresher(refresh, 5_000, () => now);
+  function deferred() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((r) => {
+      resolve = r;
+    });
+    return { promise, resolve };
+  }
+
+  it("drops focus events while a read is in flight", async () => {
+    const pending = deferred();
+    const refresh = vi.fn(() => pending.promise);
+    const onFocus = createFocusRefresher(refresh, 5_000, () => 0);
     onFocus();
     onFocus();
-    now = 4_999;
     onFocus();
     expect(refresh).toHaveBeenCalledTimes(1);
+    pending.resolve();
+    await pending.promise;
+  });
+
+  it("counts the interval from when the read finished", async () => {
+    let now = 0;
+    const pending = deferred();
+    const refresh = vi.fn(() => pending.promise);
+    const onFocus = createFocusRefresher(refresh, 5_000, () => now);
+    onFocus();
+    now = 10_000; // a slow read (an OS prompt) finishes at 10 s
+    pending.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    refresh.mockImplementation(async () => {});
+    now = 14_999;
+    onFocus();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    now = 15_000;
+    onFocus();
+    expect(refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it("tries again after a failed read", async () => {
+    let now = 0;
+    const refresh = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    const onFocus = createFocusRefresher(refresh, 5_000, () => now);
+    onFocus();
+    await new Promise((r) => setTimeout(r, 0));
     now = 5_000;
     onFocus();
     expect(refresh).toHaveBeenCalledTimes(2);

@@ -17,8 +17,11 @@ import { type CredentialStatus, listCredentialStatus } from "@/lib/tauri";
 type CredentialStatusState = {
   /** The keyring's per-account status; `undefined` until first loaded. */
   statuses: CredentialStatus[] | undefined;
-  /** Re-reads the keyring status (after a credential is saved or removed). */
-  refresh(): Promise<void>;
+  /**
+   * Re-reads the keyring status. Forced by default (Settings → Providers,
+   * Check again, after a save or remove); window focus reads unforced.
+   */
+  refresh(force?: boolean): Promise<void>;
 };
 
 const CredentialStatusContext = createContext<CredentialStatusState>({
@@ -33,20 +36,21 @@ export function CredentialStatusProvider({
   children: ReactNode;
 }) {
   const [statuses, setStatuses] = useState<CredentialStatus[] | undefined>();
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = true) => {
     try {
-      setStatuses(await listCredentialStatus());
+      setStatuses(await listCredentialStatus(force));
     } catch {
       setStatuses([]);
     }
   }, []);
   useEffect(() => {
-    void refresh();
+    void refresh(false);
   }, [refresh]);
-  // Re-read when the window regains focus (at most every 5 s), so a keyring
-  // unlocked after startup shows its providers without a restart.
+  // Re-read when the window regains focus (5 s after the last read finished),
+  // unforced: served from the session cache, so a denied prompt isn't shown
+  // again; a keyring unlocked meanwhile is picked up by a forced read.
   useEffect(() => {
-    const onFocus = createFocusRefresher(refresh, 5_000);
+    const onFocus = createFocusRefresher(() => refresh(false), 5_000);
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
