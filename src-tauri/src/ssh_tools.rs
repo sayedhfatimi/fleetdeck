@@ -370,10 +370,12 @@ fn shell_quote(s: &str) -> String {
 
 /// Windows quoting for cmd.exe and PowerShell alike: double quotes (both
 /// keep single quotes as part of the word). Windows paths can't hold `"`.
+/// `,` is quoted (PowerShell splits on it). A `$` is left as is although
+/// PowerShell expands it inside double quotes: such paths are rare.
 fn win_quote(s: &str) -> String {
     let safe = !s.is_empty()
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || r"\/._-=@:+,~".contains(c));
+            .all(|c| c.is_ascii_alphanumeric() || r"\/._-=@:+~".contains(c));
     if safe {
         s.to_string()
     } else {
@@ -1146,6 +1148,13 @@ mod tests {
             ssh_command_line_for(Quoting::Windows, &paths, "root@1.2.3.4"),
             r#"ssh -i C:\Users\ann\.ssh\id_ed25519 -i "C:\Users\John Smith\.ssh\id_ed25519" -o IdentitiesOnly=yes root@1.2.3.4"#
         );
+    }
+
+    #[test]
+    fn windows_quotes_paths_with_commas() {
+        // PowerShell reads an unquoted comma as an array separator.
+        assert_eq!(win_quote(r"C:\a,b\id"), r#""C:\a,b\id""#);
+        assert_eq!(win_quote(r"C:\ab\id"), r"C:\ab\id");
     }
 
     #[test]
