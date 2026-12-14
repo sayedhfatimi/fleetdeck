@@ -328,10 +328,13 @@ fn output_within(mut cmd: Command, limit: Duration) -> Result<Finished, String> 
     cmd.stdout(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
+    // A read error (including output that isn't UTF-8) fails the lookup,
+    // never reads as success with empty output.
     let reader = std::thread::spawn(move || {
         let mut out = String::new();
-        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
-        out
+        std::io::Read::read_to_string(&mut stdout, &mut out)
+            .map(|_| out)
+            .map_err(|e| format!("reading output: {e}"))
     });
     let deadline = Instant::now() + limit;
     let status = loop {
@@ -353,7 +356,7 @@ fn output_within(mut cmd: Command, limit: Duration) -> Result<Finished, String> 
             }
         }
     };
-    let stdout = reader.join().map_err(|_| "reading output failed")?;
+    let stdout = reader.join().map_err(|_| "reading output failed")??;
     Ok(Finished {
         success: status.success(),
         code: status.code(),
@@ -1368,6 +1371,15 @@ mod tests {
             "took {:?}",
             started.elapsed()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_helper_output_is_a_failed_lookup() {
+        // Not UTF-8: never read as success with empty output.
+        let mut cmd = Command::new("printf");
+        cmd.arg("\\377\\n");
+        assert!(output_within(cmd, Duration::from_secs(3)).is_err());
     }
 
     fn finished(code: i32, stdout: &str) -> Result<Finished, String> {
