@@ -457,6 +457,12 @@ impl KeyringStore {
 
     /// Serialises multi-entry reads and writes so a reader never sees a header whose
     /// chunks another thread is replacing.
+    ///
+    /// Cost (accepted): the lock is held across blocking keyring calls, so one slow
+    /// operation (a macOS Keychain prompt waiting on the user, a slow D-Bus call)
+    /// stalls every other uncached read, save and delete, for every account,
+    /// including the secret broker's reads, until it finishes. Cached reads don't
+    /// take the lock.
     fn lock_storage(&self) -> std::sync::MutexGuard<'_, ()> {
         self.storage_lock
             .lock()
