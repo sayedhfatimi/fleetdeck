@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets that it can find, either as a private key in `~/.ssh` or in your SSH agent (`ssh -i <key> -o IdentitiesOnly=yes`), so ssh no longer runs out of attempts on other keys first. When it finds none of them, or for servers you adopted, it runs a plain `ssh root@<ip>` as before. Copy SSH command copies exactly the command Open SSH runs, quoted for cmd and PowerShell on Windows.
+- Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets that it can find, either as a private key in `~/.ssh` or in your SSH agent, including one set with `IdentityAgent` in `~/.ssh/config` such as 1Password's (`ssh -i <key> -o IdentitiesOnly=yes`), so ssh no longer runs out of attempts on other keys first. When it finds none of them, or for servers you adopted, it runs a plain `ssh root@<ip>` as before. Copy SSH command copies exactly the command Open SSH runs, quoted for cmd and PowerShell on Windows.
 - Errors from the OS keyring when saving or removing a provider key are shown in Settings instead of nothing.
 
 ### Added

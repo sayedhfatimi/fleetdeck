@@ -2,8 +2,8 @@ use serde::Serialize;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
@@ -274,29 +274,170 @@ fn parse_agent_listing(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// The keys the user's agent holds (`ssh-add -L` against `SSH_AUTH_SOCK`;
-/// Windows' OpenSSH agent needs no socket variable). Empty if there is no
-/// agent or it can't be asked.
-fn agent_keys() -> Vec<String> {
-    if cfg!(unix) && std::env::var_os("SSH_AUTH_SOCK").is_none() {
-        return Vec::new();
-    }
-    let mut cmd = Command::new("ssh-add");
-    cmd.arg("-L");
+/// How long FleetDeck waits for `ssh -G` or `ssh-add -L` before treating the
+/// agent as unavailable.
+const AGENT_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A console program run without a window (Windows) and without stdin.
+fn quiet_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.stdin(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    match cmd.output() {
-        Ok(out) => parse_agent_listing(&String::from_utf8_lossy(&out.stdout)),
-        Err(_) => Vec::new(),
+    cmd
+}
+
+/// The command's standard output if it finishes within `limit` (whatever
+/// its exit code); `None` if it can't start or overruns, when it is killed.
+fn output_within(mut cmd: Command, limit: Duration) -> Option<String> {
+    cmd.stdout(Stdio::piped());
+    let mut child = cmd.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        let _ = std::io::Read::read_to_string(&mut stdout, &mut out);
+        out
+    });
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+    reader.join().ok()
+}
+
+/// What the user's ssh config says about the agent for a target (`ssh -G`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AgentConfig {
+    /// No `IdentityAgent`: ssh uses `SSH_AUTH_SOCK`.
+    Unset,
+    /// `IdentityAgent none`: ssh uses no agent.
+    Disabled,
+    /// `IdentityAgent SSH_AUTH_SOCK`.
+    FromEnv,
+    /// A socket path, as ssh printed it.
+    Socket(String),
+}
+
+/// Reads the `identityagent` line of `ssh -G` output.
+fn parse_identity_agent(ssh_g: &str) -> AgentConfig {
+    for line in ssh_g.lines() {
+        let Some((key, value)) = line.trim().split_once(' ') else {
+            continue;
+        };
+        if !key.eq_ignore_ascii_case("identityagent") {
+            continue;
+        }
+        let value = value.trim();
+        return match value {
+            "none" => AgentConfig::Disabled,
+            "SSH_AUTH_SOCK" => AgentConfig::FromEnv,
+            "" => AgentConfig::Unset,
+            path => AgentConfig::Socket(path.to_string()),
+        };
+    }
+    AgentConfig::Unset
+}
+
+/// Expands an `IdentityAgent` path as ssh does: a leading `~`, `%d` (home),
+/// `%%`, and `${VAR}`. `None` when a variable or the home is unknown. (Recent
+/// `ssh -G` prints it expanded already; older ones may not.)
+fn expand_agent_path(
+    value: &str,
+    home: Option<&Path>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let home_str = || home.map(|h| h.display().to_string());
+    let mut out = String::new();
+    let mut rest = value;
+    if rest == "~" || rest.starts_with("~/") {
+        out.push_str(&home_str()?);
+        rest = &rest[1..];
+    }
+    while let Some(i) = rest.find(['%', '$']) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if let Some(after) = tail.strip_prefix("%d") {
+            out.push_str(&home_str()?);
+            rest = after;
+        } else if let Some(after) = tail.strip_prefix("%%") {
+            out.push('%');
+            rest = after;
+        } else if let Some(after) = tail.strip_prefix("${") {
+            let end = after.find('}')?;
+            out.push_str(&env(&after[..end])?);
+            rest = &after[end + 1..];
+        } else {
+            out.push_str(&tail[..1]);
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
+/// The agent socket ssh will use: its config's `IdentityAgent`, else
+/// `SSH_AUTH_SOCK`. `None` for no agent.
+fn agent_socket(
+    config: &AgentConfig,
+    env_sock: Option<String>,
+    home: Option<&Path>,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    match config {
+        AgentConfig::Unset | AgentConfig::FromEnv => env_sock.filter(|s| !s.is_empty()),
+        AgentConfig::Disabled => None,
+        AgentConfig::Socket(path) => expand_agent_path(path, home, env),
     }
 }
 
-/// Reads every key source: `~/.ssh` and the agent.
-fn key_sources() -> KeySources {
+/// The keys held by the agent ssh will use for `target`: the socket named by
+/// `IdentityAgent` in the user's ssh config (`ssh -G`), else `SSH_AUTH_SOCK`,
+/// asked with `ssh-add -L` (that socket set for that child only). Windows'
+/// OpenSSH agent needs no socket. Empty if there is no agent, or if either
+/// command fails or takes over 3 s.
+fn agent_keys(target: &str) -> Vec<String> {
+    let mut ssh_g = quiet_command("ssh");
+    ssh_g.arg("-G").arg(target);
+    let config = output_within(ssh_g, AGENT_LOOKUP_TIMEOUT)
+        .map(|out| parse_identity_agent(&out))
+        .unwrap_or(AgentConfig::Unset);
+    let socket = agent_socket(
+        &config,
+        std::env::var("SSH_AUTH_SOCK").ok(),
+        dirs::home_dir().as_deref(),
+        |name| std::env::var(name).ok(),
+    );
+    let mut ssh_add = quiet_command("ssh-add");
+    ssh_add.arg("-L");
+    match socket {
+        Some(sock) => {
+            ssh_add.env("SSH_AUTH_SOCK", sock);
+        }
+        None if cfg!(windows) && config != AgentConfig::Disabled => {}
+        None => return Vec::new(),
+    }
+    output_within(ssh_add, AGENT_LOOKUP_TIMEOUT)
+        .map(|out| parse_agent_listing(&out))
+        .unwrap_or_default()
+}
+
+/// Reads every key source: `~/.ssh` and the agent ssh will use for `target`.
+fn key_sources(target: &str) -> KeySources {
     let pub_files = read_local_ssh_keys()
         .into_iter()
         .map(|k| PubKeyFile {
@@ -311,7 +452,7 @@ fn key_sources() -> KeySources {
     KeySources {
         pub_files,
         private_only,
-        agent: agent_keys(),
+        agent: agent_keys(target),
     }
 }
 
@@ -541,11 +682,15 @@ fn resolve_identity_paths_with(
 }
 
 /// The `-i` paths for the wanted public keys, from `~/.ssh` and the agent.
-pub fn resolve_identity_paths(public_keys: &[String]) -> Result<Vec<String>, String> {
+pub fn resolve_identity_paths(public_keys: &[String], target: &str) -> Result<Vec<String>, String> {
     if public_keys.is_empty() {
         return Ok(Vec::new());
     }
-    resolve_identity_paths_with(public_keys, &key_sources(), agent_key_dir().as_deref())
+    resolve_identity_paths_with(
+        public_keys,
+        &key_sources(target),
+        agent_key_dir().as_deref(),
+    )
 }
 
 /// The resolved paths, or none (plain ssh, logged) if they couldn't be
@@ -581,7 +726,7 @@ fn validate_target(host: &str, user: &str) -> Result<String, String> {
 /// The ssh command Open SSH runs, for Copy SSH command.
 pub fn ssh_command(host: &str, user: &str, public_keys: &[String]) -> Result<String, String> {
     let target = validate_target(host, user)?;
-    let paths = paths_or_plain(resolve_identity_paths(public_keys));
+    let paths = paths_or_plain(resolve_identity_paths(public_keys, &target));
     Ok(ssh_command_line_for(Quoting::native(), &paths, &target))
 }
 
@@ -624,7 +769,7 @@ fn appimage_env_fixes(vars: &[(String, String)]) -> Vec<(String, Option<String>)
 /// only the given public keys' identities when any are given.
 pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Result<(), String> {
     let target = validate_target(host, user)?;
-    let paths = paths_or_plain(resolve_identity_paths(public_keys));
+    let paths = paths_or_plain(resolve_identity_paths(public_keys, &target));
 
     #[cfg(target_os = "macos")]
     {
@@ -995,6 +1140,107 @@ mod tests {
             None
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn ssh_g(lines: &[&str]) -> String {
+        let mut out = String::from("user root\nhostname 1.2.3.4\nport 22\n");
+        for l in lines {
+            out.push_str(l);
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn ssh_g_without_identityagent_leaves_the_choice_to_the_environment() {
+        assert_eq!(parse_identity_agent(&ssh_g(&[])), AgentConfig::Unset);
+    }
+
+    #[test]
+    fn ssh_g_identityagent_values_are_read() {
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["identityagent none"])),
+            AgentConfig::Disabled
+        );
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["identityagent SSH_AUTH_SOCK"])),
+            AgentConfig::FromEnv
+        );
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["identityagent /home/u/.1password/agent.sock"])),
+            AgentConfig::Socket("/home/u/.1password/agent.sock".to_string())
+        );
+        // ssh -G prints a quoted path unquoted, spaces included.
+        assert_eq!(
+            parse_identity_agent(&ssh_g(&["IdentityAgent /a dir/agent.sock"])),
+            AgentConfig::Socket("/a dir/agent.sock".to_string())
+        );
+    }
+
+    #[test]
+    fn agent_paths_expand_like_ssh() {
+        let env = |name: &str| (name == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_string());
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(
+            expand_agent_path("~/.1password/agent.sock", home, env),
+            Some("/home/u/.1password/agent.sock".to_string())
+        );
+        assert_eq!(
+            expand_agent_path("%d/agent.sock", home, env),
+            Some("/home/u/agent.sock".to_string())
+        );
+        assert_eq!(
+            expand_agent_path("${XDG_RUNTIME_DIR}/a.sock", home, env),
+            Some("/run/user/1000/a.sock".to_string())
+        );
+        assert_eq!(
+            expand_agent_path("/tmp/100%%.sock", home, env),
+            Some("/tmp/100%.sock".to_string())
+        );
+        // An unset variable or an unknown home can't be expanded.
+        assert_eq!(expand_agent_path("${NOPE}/a.sock", home, env), None);
+        assert_eq!(expand_agent_path("~/a.sock", None, env), None);
+    }
+
+    #[test]
+    fn the_agent_socket_follows_ssh_config_then_the_environment() {
+        let env_sock = Some("/tmp/env.sock".to_string());
+        let home = Some(Path::new("/home/u"));
+        let no_env = |_: &str| None;
+        let pick = |cfg: AgentConfig, env: Option<String>| agent_socket(&cfg, env, home, no_env);
+        assert_eq!(
+            pick(AgentConfig::Unset, env_sock.clone()),
+            Some("/tmp/env.sock".to_string())
+        );
+        assert_eq!(pick(AgentConfig::Unset, None), None);
+        assert_eq!(pick(AgentConfig::Disabled, env_sock.clone()), None);
+        assert_eq!(
+            pick(AgentConfig::FromEnv, env_sock.clone()),
+            Some("/tmp/env.sock".to_string())
+        );
+        assert_eq!(
+            pick(
+                AgentConfig::Socket("~/.1password/agent.sock".to_string()),
+                None
+            ),
+            Some("/home/u/.1password/agent.sock".to_string())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_overruns_its_timeout_is_given_up() {
+        let started = std::time::Instant::now();
+        let mut slow = Command::new("sleep");
+        slow.arg("5");
+        assert_eq!(output_within(slow, Duration::from_millis(200)), None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let mut quick = Command::new("echo");
+        quick.arg("hi");
+        assert_eq!(
+            output_within(quick, Duration::from_secs(3)),
+            Some("hi\n".to_string())
+        );
     }
 
     #[test]
