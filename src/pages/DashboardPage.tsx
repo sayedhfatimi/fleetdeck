@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, MetricCard } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { useServerSsh } from "@/hooks/useServerSsh";
 import { copyText } from "@/lib/clipboard";
 import {
   formatMultiCurrencyTotals,
@@ -37,7 +38,6 @@ import {
 import { runWithToast } from "@/lib/feedback";
 import { formatLocationName } from "@/lib/providerCatalog";
 import { availableActions } from "@/lib/resourceActions";
-import { openSshTerminal } from "@/lib/tauri";
 
 export function DashboardPage({
   onNavigate,
@@ -79,10 +79,7 @@ export function DashboardPage({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
 
-  const openSsh = (name: string, ip: string) =>
-    runWithToast(() => openSshTerminal(ip), {
-      error: `Couldn't open a terminal for ${name}`,
-    });
+  const ssh = useServerSsh();
 
   const powerWithToast = (
     srv: Pick<ResourceInfo, "id" | "name">,
@@ -107,10 +104,10 @@ export function DashboardPage({
         if (srv.ip) void copyText(srv.ip, "IP address");
         break;
       case "copy-ssh":
-        if (srv.ip) void handleCopySsh(srv.id, srv.ip);
+        if (srv.ip) void handleCopySsh(srv, srv.ip);
         break;
       case "open-ssh":
-        if (srv.ip) void openSsh(srv.name, srv.ip);
+        if (srv.ip) void ssh.open({ id: srv.id, name: srv.name, ip: srv.ip });
         break;
       case "reboot":
         void powerWithToast(srv, "reboot");
@@ -246,8 +243,12 @@ export function DashboardPage({
     (a) => a.status === "configured",
   ).length;
 
-  const handleCopySsh = async (id: string, ip: string) => {
-    if (!(await copyText(`ssh root@${ip}`, "SSH command"))) return;
+  const handleCopySsh = async (
+    srv: Pick<ResourceInfo, "id" | "name">,
+    ip: string,
+  ) => {
+    const id = srv.id;
+    if (!(await ssh.copy({ id, name: srv.name, ip }))) return;
     setCopiedId(id);
     setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
   };
@@ -474,7 +475,7 @@ export function DashboardPage({
                                     <Tooltip title="Copy SSH command">
                                       <TooltipTrigger
                                         onPress={() =>
-                                          void handleCopySsh(srv.id, ip)
+                                          void handleCopySsh(srv, ip)
                                         }
                                         className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
                                       >
@@ -486,7 +487,11 @@ export function DashboardPage({
                                     <Tooltip title="Open SSH in terminal">
                                       <TooltipTrigger
                                         onPress={() =>
-                                          void openSsh(srv.name, ip)
+                                          void ssh.open({
+                                            id: srv.id,
+                                            name: srv.name,
+                                            ip,
+                                          })
                                         }
                                         className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
                                       >

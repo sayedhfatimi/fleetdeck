@@ -104,8 +104,29 @@ async fn probe_tcp_port(host: String, port: u16) -> bool {
 }
 
 #[tauri::command]
-fn open_ssh_terminal(host: String, user: Option<String>) -> Result<(), String> {
-    ssh_tools::open_ssh_terminal(&host, user.as_deref().unwrap_or("root"))
+fn open_ssh_terminal(
+    host: String,
+    user: Option<String>,
+    public_keys: Option<Vec<String>>,
+) -> Result<(), String> {
+    ssh_tools::open_ssh_terminal(
+        &host,
+        user.as_deref().unwrap_or("root"),
+        &public_keys.unwrap_or_default(),
+    )
+}
+
+#[tauri::command]
+fn ssh_command(
+    host: String,
+    user: Option<String>,
+    public_keys: Option<Vec<String>>,
+) -> Result<String, String> {
+    ssh_tools::ssh_command(
+        &host,
+        user.as_deref().unwrap_or("root"),
+        &public_keys.unwrap_or_default(),
+    )
 }
 
 #[tauri::command]
@@ -195,6 +216,7 @@ pub fn run() {
             read_local_ssh_keys,
             probe_tcp_port,
             open_ssh_terminal,
+            ssh_command,
             get_app_version,
             check_for_update,
             install_update,

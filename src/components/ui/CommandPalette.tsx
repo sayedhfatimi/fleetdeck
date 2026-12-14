@@ -27,11 +27,9 @@ import {
   ModalOverlay,
 } from "react-aria-components";
 import type { NavSection } from "@/components/layout/AppShell";
+import { useServerSsh } from "@/hooks/useServerSsh";
 import type { ThemeMode } from "@/hooks/useTheme";
-import { copyText } from "@/lib/clipboard";
-import { runWithToast } from "@/lib/feedback";
 import { availableActions } from "@/lib/resourceActions";
-import { openSshTerminal } from "@/lib/tauri";
 
 type PaletteCommand = {
   id: string;
@@ -61,6 +59,7 @@ export function CommandPalette({
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const ssh = useServerSsh();
   const serversPage = useQuery(api.servers.listResources, {
     kind: "server",
     numItems: 50,
@@ -201,7 +200,7 @@ export function CommandPalette({
         group: "Instances",
         hint: ip,
         icon: <Copy01 className="size-4" />,
-        run: () => void copyText(`ssh root@${ip}`, "SSH command"),
+        run: () => void ssh.copy({ id: srv.id, name: srv.name, ip }),
       });
       items.push({
         id: `ssh-term-${srv.id}`,
@@ -209,16 +208,14 @@ export function CommandPalette({
         group: "Instances",
         hint: ip,
         icon: <TerminalBrowser className="size-4" />,
-        run: () =>
-          void runWithToast(() => openSshTerminal(ip), {
-            error: `Couldn't open a terminal for ${srv.name}`,
-          }),
+        run: () => void ssh.open({ id: srv.id, name: srv.name, ip }),
       });
     }
 
     return items;
   }, [
     serversPage,
+    ssh,
     onLaunch,
     onNavigate,
     onReconcile,

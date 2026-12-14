@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/Controls";
 import { EmptyState, SlideOver } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { useServerSsh } from "@/hooks/useServerSsh";
 import { copyText } from "@/lib/clipboard";
 import { formatMoney, formatRelativeTime } from "@/lib/currency";
 import { runWithToast } from "@/lib/feedback";
@@ -53,7 +54,7 @@ import {
   isGone,
   visibleInRegister,
 } from "@/lib/resourceActions";
-import { openSshTerminal, probeTcpPort } from "@/lib/tauri";
+import { probeTcpPort } from "@/lib/tauri";
 
 export function InstancesPage({
   launchOpen,
@@ -105,10 +106,7 @@ export function InstancesPage({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
 
-  const openSsh = (name: string, ip: string) =>
-    runWithToast(() => openSshTerminal(ip), {
-      error: `Couldn't open a terminal for ${name}`,
-    });
+  const ssh = useServerSsh();
 
   const powerWithToast = (
     srv: Pick<ResourceInfo, "id" | "name">,
@@ -173,10 +171,10 @@ export function InstancesPage({
         if (srv.ip) void copyText(srv.ip, "IP address");
         break;
       case "copy-ssh":
-        if (srv.ip) void copyText(`ssh root@${srv.ip}`, "SSH command");
+        if (srv.ip) void ssh.copy({ id: srv.id, name: srv.name, ip: srv.ip });
         break;
       case "open-ssh":
-        if (srv.ip) void openSsh(srv.name, srv.ip);
+        if (srv.ip) void ssh.open({ id: srv.id, name: srv.name, ip: srv.ip });
         break;
       case "snapshot":
         void snapshotWithToast(srv);
@@ -1046,10 +1044,11 @@ export function InstancesPage({
                           variant="secondary"
                           size="xs"
                           onClick={() =>
-                            void copyText(
-                              `ssh root@${selectedIp}`,
-                              "SSH command",
-                            )
+                            void ssh.copy({
+                              id: selected.id,
+                              name: selected.name,
+                              ip: selectedIp,
+                            })
                           }
                           iconLeading={<Copy01 className="size-3.5" />}
                         >
@@ -1059,7 +1058,11 @@ export function InstancesPage({
                           variant="primary"
                           size="xs"
                           onClick={() =>
-                            void openSsh(selected.name, selectedIp)
+                            void ssh.open({
+                              id: selected.id,
+                              name: selected.name,
+                              ip: selectedIp,
+                            })
                           }
                           iconLeading={<TerminalBrowser className="size-3.5" />}
                         >
