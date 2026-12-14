@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  accountsState,
   configuredAccounts,
   configuredProvidersLabel,
   onlyConfigured,
@@ -79,5 +80,13 @@ describe("configuredProvidersLabel", () => {
   it("says how many are configured", () => {
     expect(configuredProvidersLabel(0)).toBe("0 configured");
     expect(configuredProvidersLabel(2)).toBe("2 configured");
+  });
+});
+
+describe("accountsState", () => {
+  it("tells loading from none from some", () => {
+    expect(accountsState(undefined)).toBe("loading");
+    expect(accountsState([])).toBe("none");
+    expect(accountsState([{ id: "aws", label: "AWS" }])).toBe("ready");
   });
 });

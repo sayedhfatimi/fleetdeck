@@ -7,6 +7,7 @@ import { NoProvidersState } from "@/components/ui/NoProvidersState";
 import { SlideOver } from "@/components/ui/Overlay";
 import { toast } from "@/components/ui/Toast";
 import { useNavigation } from "@/hooks/useNavigation";
+import { accountsState } from "@/lib/accounts";
 import { ADOPT_KIND_LABELS, type AdoptKind, buildAdoptArgs } from "@/lib/adopt";
 import { adoptionWatches, describeAdoptStart } from "@/lib/adoptionToasts";
 import { showNotice } from "@/lib/notice";
@@ -27,7 +28,8 @@ export function AdoptDialog({
   open: boolean;
   onClose: () => void;
   kinds: readonly AdoptKind[];
-  accounts: readonly AccountOption[];
+  /** Configured accounts; `undefined` while credential status loads. */
+  accounts: readonly AccountOption[] | undefined;
   title: string;
   description: string;
 }) {
@@ -36,10 +38,12 @@ export function AdoptDialog({
   // The first offered account (the sandbox in Sandbox Mode) until the user
   // picks one, and again if their pick stops being offered.
   const [picked, setPicked] = useState<string | null>(null);
+  const state = accountsState(accounts);
+  const offered = accounts ?? [];
   const account =
-    picked && accounts.some((a) => a.id === picked)
+    picked && offered.some((a) => a.id === picked)
       ? picked
-      : (accounts[0]?.id ?? "");
+      : (offered[0]?.id ?? "");
   const [kind, setKind] = useState<AdoptKind>(kinds[0] ?? "server");
   const [prefix, setPrefix] = useState("");
   const [ids, setIds] = useState("");
@@ -112,7 +116,9 @@ export function AdoptDialog({
         </>
       }
     >
-      {accounts.length === 0 ? (
+      {state === "loading" ? (
+        <p className="text-sm text-text-tertiary">Loading providers…</p>
+      ) : state === "none" ? (
         <NoProvidersState what="adopt existing resources" />
       ) : (
         <div className="space-y-4">
@@ -127,7 +133,7 @@ export function AdoptDialog({
               <Select
                 value={account}
                 onValueChange={setPicked}
-                options={accounts.map((a) => ({ value: a.id, label: a.label }))}
+                options={offered.map((a) => ({ value: a.id, label: a.label }))}
               />
             </div>
             {kinds.length > 1 && (

@@ -186,7 +186,7 @@ export function InfrastructurePage() {
         open={adoptOpen}
         onClose={() => setAdoptOpen(false)}
         kinds={RESOURCE_ADOPT_KINDS}
-        accounts={accountOptions}
+        accounts={configured}
         title="Adopt Existing Resources"
         description="Brings existing reserved IPs, firewalls, SSH keys and images into FleetDeck without replacing them—auto-protected and tagged with your Fleet ID where supported."
       />

@@ -56,3 +56,11 @@ export function providersOf(accounts: readonly AccountOption[]): Set<string> {
 export function configuredProvidersLabel(count: number): string {
   return `${count} configured`;
 }
+
+/** Whether a provider picker is still loading, has nothing to offer, or is ready. */
+export function accountsState(
+  accounts: readonly AccountOption[] | undefined,
+): "loading" | "none" | "ready" {
+  if (accounts === undefined) return "loading";
+  return accounts.length === 0 ? "none" : "ready";
+}
