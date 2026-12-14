@@ -477,7 +477,10 @@ mod tests {
                 .unwrap()
                 .as_millis()
         ));
-        let keyring = KeyringStore::new();
+        // A test-only backend, so the test never reads or creates the real
+        // `dev.fleetdeck.app` keyring's `internal:convex_instance_secret`.
+        let backend = crate::keyring_store::test_support::MemoryBackend::new();
+        let keyring = KeyringStore::with_backend(backend.clone());
         let sidecar = start_sidecar(
             tmp_dir.clone(),
             None,
@@ -487,6 +490,10 @@ mod tests {
         )
         .await
         .expect("sidecar should start and deploy convex-push.json");
+        assert!(
+            backend.raw("internal:convex_instance_secret").is_some(),
+            "the instance secret comes from the test backend"
+        );
 
         let client = reqwest::Client::new();
 
