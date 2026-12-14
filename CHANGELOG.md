@@ -4,7 +4,8 @@
 
 ### Fixed
 
-- Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets (`ssh -i <key> -o IdentitiesOnly=yes`, using the private key in `~/.ssh` when it is there), so ssh no longer runs out of attempts on other keys first. A key that exists only in the agent works too. Servers you adopted get a plain `ssh root@<ip>`, since FleetDeck didn't put their keys there. Copy SSH command copies the same command, quoted for cmd and PowerShell on Windows.
+- Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets that it can find, either as a private key in `~/.ssh` or in your SSH agent (`ssh -i <key> -o IdentitiesOnly=yes`), so ssh no longer runs out of attempts on other keys first. When it finds none of them, or for servers you adopted, it runs a plain `ssh root@<ip>` as before. Copy SSH command copies exactly the command Open SSH runs, quoted for cmd and PowerShell on Windows.
+- Errors from the OS keyring when saving or removing a provider key are shown in Settings instead of nothing.
 
 ### Added
 
@@ -15,7 +16,7 @@
 
 - Activity & Sync is split into tabs: Sync & Reconciliation Runs, Resource Adoption Runs and Live Event Stream.
 - The Catalog is split into tabs: Synced Server Types and Provider Capabilities Matrix. Its provider filter uses the app's own dropdown.
-- Only providers with an API key appear across the app: the Catalog, the Dashboard, and the provider pickers for launching, adopting, failover regions and reserved IPs. In Sandbox Mode the simulated account counts as one. Settings → Providers still lists all six. With none set up, those places point you to Settings → Providers. The Dashboard shows "n configured" instead of "n/6 providers".
+- Only providers with an API key appear across the app: the Catalog, the Dashboard, and the provider pickers for launching, adopting, failover regions and reserved IPs. In Sandbox Mode the simulated account counts as one. Settings → Providers still lists all six. With none set up, those places point you to Settings → Providers, with a Check again button. FleetDeck reads the keyring again when you open Settings → Providers or come back to its window, so a keyring unlocked after start-up is picked up. The Dashboard shows "n configured" instead of "n/6 providers".
 - Adopting is split by what it adopts: Instances has "Adopt Instances" (servers), and Infrastructure has "Adopt Resources" (reserved IPs, firewalls, SSH keys and images).
 
 ## 0.1.1 — 2026-12-13
