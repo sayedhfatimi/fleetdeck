@@ -312,7 +312,7 @@ impl KeyringStore {
             .and_then(Result::ok);
 
         if utf16_len(&json) <= CHUNK_MAX_UTF16_UNITS {
-            self.backend.set(&header_key, &json)?;
+            self.set_header(&header_key, &json)?;
         } else {
             let generation = loop {
                 let candidate = new_generation();
@@ -335,19 +335,11 @@ impl KeyringStore {
                 count: chunks.len(),
                 total: utf16_len(&json),
             };
-            let encoded = header.encode();
-            if let Err(err) = self.backend.set(&header_key, &encoded) {
-                // The write may have landed even though it reported an error (e.g. a
-                // lost D-Bus reply). If the stored header names the new generation,
-                // the save succeeded; deleting its chunks would destroy it.
-                let landed = matches!(
-                    self.backend.get(&header_key),
-                    Ok(Some(stored)) if stored == encoded
-                );
-                if !landed {
-                    self.delete_chunks_best_effort(account, &generation, chunks.len());
-                    return Err(err);
-                }
+            // If the header names the new generation, the save succeeded, even if
+            // the write reported an error; deleting its chunks would destroy it.
+            if let Err(err) = self.set_header(&header_key, &header.encode()) {
+                self.delete_chunks_best_effort(account, &generation, chunks.len());
+                return Err(err);
             }
         }
 
@@ -369,31 +361,30 @@ impl KeyringStore {
         })
     }
 
-    /// Removes the chunks the header names, then the header. If the header can't be
-    /// read (e.g. a non-UTF-8 value, or a denied macOS Keychain prompt), the header
-    /// entry is still removed, as 0.1.x did without reading; any chunks it named are
-    /// then left as orphans. The delete succeeds once the header entry is gone.
+    /// Removes the header, then the chunks it named. Once the header is gone the
+    /// credential no longer exists, so the delete succeeds; chunks that can't be
+    /// deleted are logged and left as orphans (accepted by the decision), rather than
+    /// leaving a header that reads as corrupt and can't be removed from Settings. If
+    /// the header can't be read (e.g. a non-UTF-8 value, or a denied macOS Keychain
+    /// prompt), it is still deleted, as 0.1.x did without reading.
     pub fn delete_provider(&self, account: &str) -> Result<(), KeyringError> {
         Self::validate_account(account)?;
         let header_key = provider_key(account);
         let _guard = self.lock_storage();
-        let result = (|| {
-            // A malformed header still lets the header itself be deleted.
-            let header = self
-                .backend
-                .get(&header_key)
-                .ok()
-                .flatten()
-                .and_then(|raw| ChunkedHeader::parse(&raw))
-                .and_then(Result::ok);
+        // A malformed or unreadable header names no chunks.
+        let header = self
+            .backend
+            .get(&header_key)
+            .ok()
+            .flatten()
+            .and_then(|raw| ChunkedHeader::parse(&raw))
+            .and_then(Result::ok);
+        let result = self.backend.delete(&header_key);
+        if result.is_ok() {
             if let Some(header) = header {
-                for index in 0..header.count {
-                    self.backend
-                        .delete(&chunk_key(account, &header.generation, index))?;
-                }
+                self.delete_chunks_best_effort(account, &header.generation, header.count);
             }
-            self.backend.delete(&header_key)
-        })();
+        }
         if let Ok(mut guard) = self.cache.write() {
             match result {
                 Ok(()) => guard.insert(account.to_string(), None),
@@ -459,9 +450,25 @@ impl KeyringStore {
         Ok(Some(serde_json::from_str::<ProviderCredentials>(&json)?))
     }
 
+    /// Writes `provider:<account>`. A write can land even though it reported an
+    /// error (e.g. a lost D-Bus reply), so on error the entry is re-read: if it now
+    /// holds `value`, the write succeeded.
+    fn set_header(&self, header_key: &str, value: &str) -> Result<(), KeyringError> {
+        match self.backend.set(header_key, value) {
+            Ok(()) => Ok(()),
+            Err(err) => match self.backend.get(header_key) {
+                Ok(Some(stored)) if stored == value => Ok(()),
+                _ => Err(err),
+            },
+        }
+    }
+
     fn delete_chunks_best_effort(&self, account: &str, generation: &str, count: usize) {
         for index in 0..count {
-            let _ = self.backend.delete(&chunk_key(account, generation, index));
+            let key = chunk_key(account, generation, index);
+            if let Err(err) = self.backend.delete(&key) {
+                eprintln!("FleetDeck keyring: left orphaned chunk {key}: {err}");
+            }
         }
     }
 
@@ -539,6 +546,8 @@ pub(crate) mod test_support {
         fail_set_in: Mutex<Option<(usize, bool)>>,
         failing_gets: Mutex<HashSet<String>>,
         delete_calls: AtomicUsize,
+        /// Deletes left until the failing one.
+        fail_delete_in: Mutex<Option<usize>>,
     }
 
     impl MemoryBackend {
@@ -562,6 +571,12 @@ pub(crate) mod test_support {
         /// Every `get` of `key` fails (e.g. BadEncoding, or a denied macOS prompt).
         pub(crate) fn fail_gets_of(&self, key: &str) {
             self.failing_gets.lock().unwrap().insert(key.to_string());
+        }
+
+        /// The n-th `delete` from now (1 = the next one) fails without deleting.
+        pub(crate) fn fail_nth_delete(&self, n: usize) {
+            assert!(n >= 1);
+            *self.fail_delete_in.lock().unwrap() = Some(n);
         }
 
         pub(crate) fn delete_calls(&self) -> usize {
@@ -630,6 +645,19 @@ pub(crate) mod test_support {
 
         fn delete(&self, key: &str) -> Result<(), KeyringError> {
             self.delete_calls.fetch_add(1, Ordering::SeqCst);
+            {
+                let mut fail = self.fail_delete_in.lock().unwrap();
+                match *fail {
+                    Some(1) => {
+                        *fail = None;
+                        return Err(KeyringError::Backend(format!(
+                            "injected failure deleting {key}"
+                        )));
+                    }
+                    Some(n) => *fail = Some(n - 1),
+                    None => {}
+                }
+            }
             self.remove_raw(key);
             Ok(())
         }
@@ -1219,6 +1247,44 @@ mod tests {
         assert_eq!(json_of(&cached), json_of(&new.creds));
     }
 
+    #[test]
+    fn a_single_entry_write_that_lands_but_reports_an_error_is_a_save() {
+        let small = ProviderCredentials::GcpAccessToken {
+            access_token: "ya29.short".to_string(),
+            project_id: "p".to_string(),
+        };
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        store.set_provider("gcp", sa_with_project().creds).unwrap();
+
+        // The single entry is stored, then its reply is lost.
+        backend.fail_nth_set_after_writing(1);
+        let status = store
+            .set_provider("gcp", small.clone())
+            .expect("the entry landed, so the save succeeded");
+        assert_eq!(status.fingerprint.as_deref(), Some("oauth:p"));
+        // The previous generation's chunks are gone and the cache holds the new value.
+        assert_eq!(backend.keys(), vec!["provider:gcp".to_string()]);
+        let cached = store.get_provider("gcp").unwrap().unwrap();
+        assert_eq!(json_of(&cached), json_of(&small));
+
+        // A single-entry write that really failed is still an error and keeps the
+        // previous credential.
+        let backend = MemoryBackend::new();
+        let store = KeyringStore::with_backend(backend.clone());
+        let previous = sa_with_project();
+        store.set_provider("gcp", previous.creds.clone()).unwrap();
+        let before = backend.keys();
+        backend.fail_nth_set(1);
+        assert!(store.set_provider("gcp", small).is_err());
+        assert_eq!(backend.keys(), before);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&previous.creds));
+    }
+
     fn stored_chunked_gcp() -> (Arc<MemoryBackend>, String, usize) {
         let backend = MemoryBackend::new();
         KeyringStore::with_backend(backend.clone())
@@ -1386,6 +1452,46 @@ mod tests {
             assert_eq!(backend.keys(), left);
             assert!(store.get_provider("gcp").unwrap().is_none());
         }
+    }
+
+    #[test]
+    fn a_failed_chunk_delete_still_removes_the_credential() {
+        // Deleting one chunk fails partway: the header is already gone, so the
+        // account reads as unconfigured and the delete succeeds; the rest of the
+        // chunks are still removed and the failed one is an orphan.
+        let (backend, generation, count) = stored_chunked_gcp();
+        let chunks = chunk_keys("gcp", &generation, count);
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_nth_delete(3);
+        store
+            .delete_provider("gcp")
+            .expect("the header is gone, so the delete succeeded");
+        assert_eq!(backend.raw("provider:gcp"), None);
+        assert_eq!(backend.keys().len(), 1, "{:?}", backend.keys());
+        assert!(chunks.contains(&backend.keys()[0]));
+        let fresh = KeyringStore::with_backend(backend);
+        assert!(fresh.get_provider("gcp").unwrap().is_none());
+        let status = fresh
+            .list_status()
+            .into_iter()
+            .find(|s| s.account == "gcp")
+            .unwrap();
+        assert!(!status.configured);
+    }
+
+    #[test]
+    fn a_failed_header_delete_keeps_the_credential_readable() {
+        let (backend, _, _) = stored_chunked_gcp();
+        let before = backend.keys();
+        let store = KeyringStore::with_backend(backend.clone());
+        backend.fail_nth_delete(1);
+        assert!(store.delete_provider("gcp").is_err());
+        assert_eq!(backend.keys(), before);
+        let read = KeyringStore::with_backend(backend)
+            .get_provider("gcp")
+            .unwrap()
+            .unwrap();
+        assert_eq!(json_of(&read), json_of(&sa_with_project().creds));
     }
 
     #[test]
