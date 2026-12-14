@@ -1,4 +1,3 @@
-import { MVP_PROVIDERS } from "@convex/constants";
 import type {
   CatalogLocationInfo,
   CatalogTypeInfo,
@@ -323,16 +322,3 @@ export function getDefaultServerType(accountOrProvider: string): string {
 }
 
 export type AccountOption = { id: string; label: string };
-
-/** The provider accounts a picker offers: the sandbox (in Sandbox Mode), then each provider. */
-export function selectableAccounts(sandboxMode: boolean): AccountOption[] {
-  return [
-    ...(sandboxMode
-      ? [{ id: "sandbox", label: getShortProviderLabel("sandbox") }]
-      : []),
-    ...MVP_PROVIDERS.map((p) => ({
-      id: p.id,
-      label: getShortProviderLabel(p.id),
-    })),
-  ];
-}

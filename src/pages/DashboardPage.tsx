@@ -28,7 +28,9 @@ import { Button } from "@/components/ui/Button";
 import { Card, CardHeader, MetricCard } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { useAccountOptions } from "@/hooks/useCredentialStatus";
 import { useServerSsh } from "@/hooks/useServerSsh";
+import { configuredProvidersLabel } from "@/lib/accounts";
 import { copyText } from "@/lib/clipboard";
 import {
   formatMultiCurrencyTotals,
@@ -59,7 +61,7 @@ export function DashboardPage({
     numItems: 50,
   });
   const events = useQuery(api.reconciliation.listEvents, { limit: 10 });
-  const accountsStatus = useQuery(api.infrastructure.listAccountsStatus);
+  const configured = useAccountOptions();
 
   const now = useMemo(() => Date.now(), []);
   const monthStart = useMemo(() => {
@@ -239,9 +241,8 @@ export function DashboardPage({
   const activeServers = (serversPage?.page ?? []).filter(
     (s) => s.status !== "deleted" && s.status !== "failed",
   );
-  const configuredCount = (accountsStatus ?? []).filter(
-    (a) => a.status === "configured",
-  ).length;
+  // Configured accounts, the simulated one included in Sandbox Mode.
+  const configuredCount = configured?.length ?? 0;
 
   const handleCopySsh = async (
     srv: Pick<ResourceInfo, "id" | "name">,
@@ -290,7 +291,7 @@ export function DashboardPage({
       </div>
 
       {/* Onboarding prompt if no cloud accounts configured yet */}
-      {configuredCount === 0 && !settings?.sandboxMode && (
+      {configured !== undefined && configuredCount === 0 && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border-brand/50 bg-bg-brand-primary px-5 py-4">
           <div className="flex items-start gap-3">
             <Shield01 className="mt-0.5 size-5 shrink-0 text-text-brand-primary" />
@@ -349,7 +350,7 @@ export function DashboardPage({
         <MetricCard
           label="Active Instances"
           value={String(burnRate?.runningServers ?? 0)}
-          sublabel={`${burnRate?.activeReservedIps ?? 0} reserved IP(s) · ${configuredCount}/6 providers`}
+          sublabel={`${burnRate?.activeReservedIps ?? 0} reserved IP(s) · ${configuredProvidersLabel(configuredCount)}`}
           icon={<Server04 className="size-4" />}
         />
         <MetricCard
@@ -410,7 +411,7 @@ export function DashboardPage({
               <EmptyState
                 icon={<Server04 className="size-5" />}
                 title="No active instances yet"
-                description="Provision a server across Hetzner, AWS, GCP, Vultr, Linode, or DigitalOcean—or adopt existing cloud instances into FleetDeck."
+                description="Provision a server on one of your configured providers—or adopt existing cloud instances into FleetDeck."
                 action={
                   <Button
                     variant="primary"

@@ -15,6 +15,7 @@
 
 - Activity & Sync is split into tabs: Sync & Reconciliation Runs, Resource Adoption Runs and Live Event Stream.
 - The Catalog is split into tabs: Synced Server Types and Provider Capabilities Matrix. Its provider filter uses the app's own dropdown.
+- Only providers with an API key appear across the app: the Catalog, the Dashboard, and the provider pickers for launching, adopting, failover regions and reserved IPs. In Sandbox Mode the simulated account counts as one. Settings → Providers still lists all six. With none set up, those places point you to Settings → Providers. The Dashboard shows "n configured" instead of "n/6 providers".
 - Adopting is split by what it adopts: Instances has "Adopt Instances" (servers), and Infrastructure has "Adopt Resources" (reserved IPs, firewalls, SSH keys and images).
 
 ## 0.1.1 — 2026-12-13

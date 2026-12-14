@@ -3,6 +3,7 @@ import { useMutation } from "convex/react";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { FieldLabel, Input, Select, Textarea } from "@/components/ui/Controls";
+import { NoProvidersState } from "@/components/ui/NoProvidersState";
 import { SlideOver } from "@/components/ui/Overlay";
 import { toast } from "@/components/ui/Toast";
 import { useNavigation } from "@/hooks/useNavigation";
@@ -111,89 +112,93 @@ export function AdoptDialog({
         </>
       }
     >
-      <div className="space-y-4">
-        {errorMsg && (
-          <div className="rounded-lg border border-border-error bg-bg-error-primary px-3.5 py-2.5 text-xs text-text-error-primary">
-            {errorMsg}
-          </div>
-        )}
-        <div className={kinds.length > 1 ? "grid grid-cols-2 gap-3" : ""}>
-          <div>
-            <FieldLabel label="Provider Account" />
-            <Select
-              value={account}
-              onValueChange={setPicked}
-              options={accounts.map((a) => ({ value: a.id, label: a.label }))}
-            />
-          </div>
-          {kinds.length > 1 && (
-            <div>
-              <FieldLabel label="Resource Kind" />
-              <Select
-                value={kind}
-                onValueChange={(v) => setKind(v as AdoptKind)}
-                options={kinds.map((k) => ({
-                  value: k,
-                  label: ADOPT_KIND_LABELS[k],
-                }))}
-              />
+      {accounts.length === 0 ? (
+        <NoProvidersState what="adopt existing resources" />
+      ) : (
+        <div className="space-y-4">
+          {errorMsg && (
+            <div className="rounded-lg border border-border-error bg-bg-error-primary px-3.5 py-2.5 text-xs text-text-error-primary">
+              {errorMsg}
             </div>
           )}
-        </div>
+          <div className={kinds.length > 1 ? "grid grid-cols-2 gap-3" : ""}>
+            <div>
+              <FieldLabel label="Provider Account" />
+              <Select
+                value={account}
+                onValueChange={setPicked}
+                options={accounts.map((a) => ({ value: a.id, label: a.label }))}
+              />
+            </div>
+            {kinds.length > 1 && (
+              <div>
+                <FieldLabel label="Resource Kind" />
+                <Select
+                  value={kind}
+                  onValueChange={(v) => setKind(v as AdoptKind)}
+                  options={kinds.map((k) => ({
+                    value: k,
+                    label: ADOPT_KIND_LABELS[k],
+                  }))}
+                />
+              </div>
+            )}
+          </div>
 
-        <div>
-          <FieldLabel label="Match by Name Prefix" />
-          <Input
-            placeholder="e.g. prod-worker-"
-            tooltip="Matches resources whose provider name starts with this prefix (not supported for Reserved IPs)."
-            value={prefix}
-            onChange={(e) => setPrefix(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <FieldLabel
-            label="Match by Provider IDs"
-            tooltip="Comma or newline-separated provider resource IDs."
-          />
-          <Textarea
-            rows={2}
-            className="font-mono text-xs"
-            placeholder="e.g. 48291032, i-0abc123def"
-            value={ids}
-            onChange={(e) => setIds(e.target.value)}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
           <div>
-            <FieldLabel label="Label / Tag Key" />
+            <FieldLabel label="Match by Name Prefix" />
             <Input
-              placeholder="e.g. env"
-              value={labelKey}
-              onChange={(e) => setLabelKey(e.target.value)}
+              placeholder="e.g. prod-worker-"
+              tooltip="Matches resources whose provider name starts with this prefix (not supported for Reserved IPs)."
+              value={prefix}
+              onChange={(e) => setPrefix(e.target.value)}
             />
           </div>
+
           <div>
-            <FieldLabel label="Label / Tag Value" />
+            <FieldLabel
+              label="Match by Provider IDs"
+              tooltip="Comma or newline-separated provider resource IDs."
+            />
+            <Textarea
+              rows={2}
+              className="font-mono text-xs"
+              placeholder="e.g. 48291032, i-0abc123def"
+              value={ids}
+              onChange={(e) => setIds(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <FieldLabel label="Label / Tag Key" />
+              <Input
+                placeholder="e.g. env"
+                value={labelKey}
+                onChange={(e) => setLabelKey(e.target.value)}
+              />
+            </div>
+            <div>
+              <FieldLabel label="Label / Tag Value" />
+              <Input
+                placeholder="e.g. staging"
+                value={labelValue}
+                onChange={(e) => setLabelValue(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div>
+            <FieldLabel label="Assign Project / Tenant" />
             <Input
-              placeholder="e.g. staging"
-              value={labelValue}
-              onChange={(e) => setLabelValue(e.target.value)}
+              placeholder="e.g. legacy-infra"
+              tooltip="Optional project label applied to adopted resources for cost grouping."
+              value={tenant}
+              onChange={(e) => setTenant(e.target.value)}
             />
           </div>
         </div>
-
-        <div>
-          <FieldLabel label="Assign Project / Tenant" />
-          <Input
-            placeholder="e.g. legacy-infra"
-            tooltip="Optional project label applied to adopted resources for cost grouping."
-            value={tenant}
-            onChange={(e) => setTenant(e.target.value)}
-          />
-        </div>
-      </div>
+      )}
     </SlideOver>
   );
 }

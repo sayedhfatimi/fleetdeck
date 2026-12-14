@@ -1,5 +1,4 @@
 import { api } from "@convex/_generated/api";
-import { MVP_PROVIDERS } from "@convex/constants";
 import {
   Camera01,
   Copy01,
@@ -11,21 +10,22 @@ import {
   Trash01,
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { AdoptDialog } from "@/components/adopt/AdoptDialog";
 import { Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { FieldLabel, Input, Select, Textarea } from "@/components/ui/Controls";
+import { NoProvidersState } from "@/components/ui/NoProvidersState";
 import { EmptyState } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { useAccountOptions } from "@/hooks/useCredentialStatus";
 import { RESOURCE_ADOPT_KINDS } from "@/lib/adopt";
 import {
   formatLocationName,
   getDefaultLocation,
   getLocationOptions,
-  selectableAccounts,
 } from "@/lib/providerCatalog";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
@@ -102,13 +102,10 @@ export function InfrastructurePage() {
   const [tab, setTab] = useState<InfraTab>("keys");
   const [adoptOpen, setAdoptOpen] = useState(false);
 
-  const settingsBundle = useQuery(api.settings.getDeckSettings);
   const keySets = useQuery(api.infrastructure.listKeySets);
-  const sandboxMode = settingsBundle?.settings?.sandboxMode ?? false;
-  const accountOptions = useMemo(
-    () => selectableAccounts(sandboxMode),
-    [sandboxMode],
-  );
+  const configured = useAccountOptions();
+  const accountOptions = configured ?? [];
+  const noProviders = configured !== undefined && configured.length === 0;
   const firewalls = useQuery(api.infrastructure.listFirewalls);
   const ipsPage = useQuery(api.servers.listResources, {
     kind: "reservedIp",
@@ -139,8 +136,17 @@ export function InfrastructurePage() {
   const [fwSources, setFwSources] = useState("0.0.0.0/0, ::/0");
 
   // Reserved IP state
-  const [ipAccount, setIpAccount] = useState("hetzner");
-  const [ipLocation, setIpLocation] = useState(getDefaultLocation("hetzner"));
+  const [ipAccount, setIpAccount] = useState("");
+  const [ipLocation, setIpLocation] = useState("");
+  // The first configured account until the user picks one, and again if
+  // theirs stops being configured.
+  const firstAccount = configured?.[0]?.id;
+  const ipAccountOffered = configured?.some((a) => a.id === ipAccount) ?? true;
+  useEffect(() => {
+    if (ipAccountOffered || firstAccount === undefined) return;
+    setIpAccount(firstAccount);
+    setIpLocation(getDefaultLocation(firstAccount));
+  }, [ipAccountOffered, firstAccount]);
   const [ipName, setIpName] = useState("");
   const ipCatalog = useQuery(api.infrastructure.readCatalog, {
     account: ipAccount,
@@ -514,71 +520,69 @@ export function InfrastructurePage() {
                 title="Allocate Reserved IP"
                 description="Outlives individual servers and can be pinned at launch."
               />
-              <div className="space-y-4 p-5">
-                <div>
-                  <FieldLabel label="Provider Account" />
-                  <Select
-                    value={ipAccount}
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setIpAccount(next);
-                      setIpLocation(getDefaultLocation(next));
+              {noProviders ? (
+                <div className="p-5">
+                  <NoProvidersState what="allocate a reserved IP" />
+                </div>
+              ) : (
+                <div className="space-y-4 p-5">
+                  <div>
+                    <FieldLabel label="Provider Account" />
+                    <Select
+                      value={ipAccount}
+                      options={accountOptions.map((a) => ({
+                        value: a.id,
+                        label: a.label,
+                      }))}
+                      onValueChange={(next) => {
+                        setIpAccount(next);
+                        setIpLocation(getDefaultLocation(next));
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel
+                      label="Location"
+                      tooltip="Only locations offered by the selected cloud provider are shown."
+                    />
+                    <Select
+                      value={ipLocation}
+                      onChange={(e) => setIpLocation(e.target.value)}
+                    >
+                      {ipLocationOptions.map((loc) => (
+                        <option key={loc.value} value={loc.value}>
+                          {loc.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div>
+                    <FieldLabel label="Label Name" />
+                    <Input
+                      className="font-mono"
+                      placeholder="ingress-ip-1"
+                      tooltip="Optional friendly name for identifying this reserved IP when launching servers."
+                      value={ipName}
+                      onChange={(e) => setIpName(e.target.value)}
+                    />
+                  </div>
+                  <Button
+                    variant="primary"
+                    className="w-full"
+                    onClick={async () => {
+                      await createReservedIp({
+                        account: ipAccount,
+                        location: ipLocation.trim(),
+                        name: ipName.trim() || undefined,
+                      });
+                      setIpName("");
                     }}
+                    iconLeading={<Plus className="size-4" />}
                   >
-                    {sandboxMode && (
-                      <option value="sandbox">
-                        Sandbox (Simulated Hetzner)
-                      </option>
-                    )}
-                    {MVP_PROVIDERS.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </Select>
+                    Create Reserved IP
+                  </Button>
                 </div>
-                <div>
-                  <FieldLabel
-                    label="Location"
-                    tooltip="Only locations offered by the selected cloud provider are shown."
-                  />
-                  <Select
-                    value={ipLocation}
-                    onChange={(e) => setIpLocation(e.target.value)}
-                  >
-                    {ipLocationOptions.map((loc) => (
-                      <option key={loc.value} value={loc.value}>
-                        {loc.label}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                <div>
-                  <FieldLabel label="Label Name" />
-                  <Input
-                    className="font-mono"
-                    placeholder="ingress-ip-1"
-                    tooltip="Optional friendly name for identifying this reserved IP when launching servers."
-                    value={ipName}
-                    onChange={(e) => setIpName(e.target.value)}
-                  />
-                </div>
-                <Button
-                  variant="primary"
-                  className="w-full"
-                  onClick={async () => {
-                    await createReservedIp({
-                      account: ipAccount,
-                      location: ipLocation.trim(),
-                      name: ipName.trim() || undefined,
-                    });
-                    setIpName("");
-                  }}
-                  iconLeading={<Plus className="size-4" />}
-                >
-                  Create Reserved IP
-                </Button>
-              </div>
+              )}
             </Card>
 
             <div className="space-y-3 lg:col-span-3">

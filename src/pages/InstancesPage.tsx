@@ -28,8 +28,10 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { FieldLabel, Input, Select, Toggle } from "@/components/ui/Controls";
+import { NoProvidersState } from "@/components/ui/NoProvidersState";
 import { EmptyState, SlideOver } from "@/components/ui/Overlay";
 import { ProviderBadge, StatusBadge } from "@/components/ui/ResourceBadge";
+import { useAccountOptions } from "@/hooks/useCredentialStatus";
 import { useServerSsh } from "@/hooks/useServerSsh";
 import { INSTANCE_ADOPT_KINDS } from "@/lib/adopt";
 import { copyText } from "@/lib/clipboard";
@@ -42,7 +44,6 @@ import {
   getDefaultServerType,
   getLocationOptions,
   getServerTypeOptions,
-  selectableAccounts,
 } from "@/lib/providerCatalog";
 import {
   availableActions,
@@ -58,7 +59,6 @@ export function InstancesPage({
   launchOpen: boolean;
   onLaunchOpenChange: (open: boolean) => void;
 }) {
-  const settingsBundle = useQuery(api.settings.getDeckSettings);
   const serversPage = useQuery(api.servers.listResources, {
     kind: "server",
     numItems: 100,
@@ -72,11 +72,9 @@ export function InstancesPage({
   const keySets = useQuery(api.infrastructure.listKeySets);
   const bootTemplates = useQuery(api.infrastructure.listBootTemplates);
 
-  const sandboxMode = settingsBundle?.settings?.sandboxMode ?? false;
-  const accountOptions = useMemo(
-    () => selectableAccounts(sandboxMode),
-    [sandboxMode],
-  );
+  const configured = useAccountOptions();
+  const accountOptions = configured ?? [];
+  const noProviders = configured !== undefined && configured.length === 0;
 
   const createServer = useMutation(api.servers.createServer);
   const powerServer = useMutation(api.servers.powerServer);
@@ -255,7 +253,7 @@ export function InstancesPage({
   // Launch form state
   const [mode, setMode] = useState<"direct" | "region">("direct");
   const [name, setName] = useState("");
-  const [account, setAccount] = useState("hetzner");
+  const [account, setAccount] = useState("");
   const [location, setLocation] = useState("fsn1");
   const [serverType, setServerType] = useState("cx22");
   const [regionName, setRegionName] = useState("");
@@ -269,11 +267,16 @@ export function InstancesPage({
   const [isProtected, setIsProtected] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  // Launch on the first configured account (the sandbox in Sandbox Mode)
+  // until the user picks one, and again if theirs stops being configured.
+  const firstAccount = configured?.[0]?.id;
+  const accountOffered = configured?.some((a) => a.id === account) ?? true;
   useEffect(() => {
-    if (sandboxMode) {
-      setAccount((prev) => (prev === "hetzner" ? "sandbox" : prev));
-    }
-  }, [sandboxMode]);
+    if (accountOffered || firstAccount === undefined) return;
+    setAccount(firstAccount);
+    setLocation(getDefaultLocation(firstAccount));
+    setServerType(getDefaultServerType(firstAccount));
+  }, [accountOffered, firstAccount]);
 
   const accountCatalog = useQuery(api.infrastructure.readCatalog, { account });
   const catalogTypes = accountCatalog?.types ?? [];
@@ -572,7 +575,9 @@ export function InstancesPage({
                 ? "Automatic failover on capacity/quota refusal"
                 : selectedPrice?.hourly && selectedCatalogType?.currency
                   ? `Est. ${formatMoney(Number(selectedPrice.hourly), selectedCatalogType.currency, 4)}/hr${selectedPrice.monthly ? ` · ${formatMoney(Number(selectedPrice.monthly), selectedCatalogType.currency, 2)}/mo` : ""}`
-                  : `Direct create on ${account}`}
+                  : account
+                    ? `Direct create on ${account}`
+                    : ""}
             </span>
             <div className="flex items-center gap-2">
               <Button
@@ -585,7 +590,9 @@ export function InstancesPage({
               <Button
                 variant="primary"
                 size="sm"
-                disabled={submitting || !name.trim() || !nameValid}
+                disabled={
+                  submitting || noProviders || !name.trim() || !nameValid
+                }
                 onClick={() => void handleLaunch()}
               >
                 {submitting ? "Queuing…" : "Launch Instance"}
@@ -594,221 +601,225 @@ export function InstancesPage({
           </>
         }
       >
-        <div className="space-y-5">
-          {errorMsg && (
-            <div className="rounded-lg border border-border-error bg-bg-error-primary px-3.5 py-2.5 text-xs text-text-error-primary">
-              {errorMsg}
-            </div>
-          )}
-
-          {/* Official Untitled UI segmented mode switch */}
-          <Tabs
-            selectedKey={mode}
-            onSelectionChange={(key) =>
-              setMode(String(key) as "direct" | "region")
-            }
-          >
-            <Tabs.List
-              aria-label="Provisioning mode"
-              type="button-border"
-              size="sm"
-              fullWidth
-            >
-              <Tabs.Item id="direct">Direct Provider</Tabs.Item>
-              <Tabs.Item id="region">Failover Region</Tabs.Item>
-            </Tabs.List>
-          </Tabs>
-
-          <div>
-            <FieldLabel label="Server Name" />
-            <Input
-              className="font-mono"
-              placeholder="e.g. dev-box-1"
-              tooltip="1–26 characters: lowercase letters a–z, numbers 0–9, and hyphens."
-              isInvalid={!nameValid}
-              value={name}
-              onChange={(e) => setName(e.target.value.toLowerCase())}
-            />
-            {!nameValid && (
-              <p className="mt-1 text-xs text-text-error-primary">
-                Must match [a-z0-9-] and be at most 26 characters.
-              </p>
+        {noProviders ? (
+          <NoProvidersState what="launch a server" />
+        ) : (
+          <div className="space-y-5">
+            {errorMsg && (
+              <div className="rounded-lg border border-border-error bg-bg-error-primary px-3.5 py-2.5 text-xs text-text-error-primary">
+                {errorMsg}
+              </div>
             )}
-          </div>
 
-          {mode === "direct" ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <FieldLabel label="Provider Account" />
+            {/* Official Untitled UI segmented mode switch */}
+            <Tabs
+              selectedKey={mode}
+              onSelectionChange={(key) =>
+                setMode(String(key) as "direct" | "region")
+              }
+            >
+              <Tabs.List
+                aria-label="Provisioning mode"
+                type="button-border"
+                size="sm"
+                fullWidth
+              >
+                <Tabs.Item id="direct">Direct Provider</Tabs.Item>
+                <Tabs.Item id="region">Failover Region</Tabs.Item>
+              </Tabs.List>
+            </Tabs>
+
+            <div>
+              <FieldLabel label="Server Name" />
+              <Input
+                className="font-mono"
+                placeholder="e.g. dev-box-1"
+                tooltip="1–26 characters: lowercase letters a–z, numbers 0–9, and hyphens."
+                isInvalid={!nameValid}
+                value={name}
+                onChange={(e) => setName(e.target.value.toLowerCase())}
+              />
+              {!nameValid && (
+                <p className="mt-1 text-xs text-text-error-primary">
+                  Must match [a-z0-9-] and be at most 26 characters.
+                </p>
+              )}
+            </div>
+
+            {mode === "direct" ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <FieldLabel label="Provider Account" />
+                  <Select
+                    value={account}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setAccount(next);
+                      setLocation(getDefaultLocation(next));
+                      setServerType(getDefaultServerType(next));
+                    }}
+                  >
+                    {accountOptions.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div>
+                  <FieldLabel label="Location" />
+                  <Select
+                    value={location}
+                    options={locationOptions}
+                    onValueChange={setLocation}
+                  />
+                </div>
+                <div>
+                  <FieldLabel label="Instance Size" />
+                  <Select
+                    value={serverType}
+                    options={serverTypeOptions}
+                    onValueChange={setServerType}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div>
+                <FieldLabel label="Declared Failover Region" />
                 <Select
-                  value={account}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setAccount(next);
-                    setLocation(getDefaultLocation(next));
-                    setServerType(getDefaultServerType(next));
-                  }}
+                  value={regionName}
+                  onChange={(e) => setRegionName(e.target.value)}
                 >
-                  {accountOptions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
+                  <option value="">Select a region…</option>
+                  {(regions ?? []).map((r) => (
+                    <option key={r._id} value={r.name}>
+                      {r.name} ({r.candidates.length} candidates)
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <FieldLabel label="Operating System" />
+                <Select
+                  value={imageBase}
+                  onChange={(e) => setImageBase(e.target.value)}
+                >
+                  {BASE_OS_IMAGES.map((img) => (
+                    <option key={img.code} value={img.code}>
+                      {img.label}
                     </option>
                   ))}
                 </Select>
               </div>
               <div>
-                <FieldLabel label="Location" />
-                <Select
-                  value={location}
-                  options={locationOptions}
-                  onValueChange={setLocation}
+                <FieldLabel label="Project / Tenant" />
+                <Input
+                  placeholder="e.g. experiments"
+                  tooltip="Optional tag used to group costs and usage reports by project."
+                  value={tenant}
+                  onChange={(e) => setTenant(e.target.value)}
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <FieldLabel label="Reserved IP" />
+                <Select
+                  value={reservedIp}
+                  onChange={(e) => setReservedIp(e.target.value)}
+                >
+                  <option value="">Ephemeral public IP</option>
+                  {(ipsPage?.page ?? [])
+                    .filter((ip) => ip.status === "created")
+                    .map((ip) => (
+                      <option key={ip.id} value={ip.id}>
+                        {ip.name} ({ip.ip ?? ip.location})
+                      </option>
+                    ))}
+                </Select>
               </div>
               <div>
-                <FieldLabel label="Instance Size" />
-                <Select
-                  value={serverType}
-                  options={serverTypeOptions}
-                  onValueChange={setServerType}
+                <FieldLabel label="Auto-Expire TTL (Hours)" />
+                <Input
+                  type="number"
+                  min="1"
+                  placeholder="Never"
+                  tooltip="Optional lifetime in hours. Expired instances are flagged or pruned during sweeps."
+                  value={ttlHours}
+                  onChange={(e) => setTtlHours(e.target.value)}
                 />
               </div>
             </div>
-          ) : (
+
             <div>
-              <FieldLabel label="Declared Failover Region" />
+              <FieldLabel label="Cloud-Init Boot Template" />
               <Select
-                value={regionName}
-                onChange={(e) => setRegionName(e.target.value)}
+                value={bootTemplateName}
+                onChange={(e) => setBootTemplateName(e.target.value)}
               >
-                <option value="">Select a region…</option>
-                {(regions ?? []).map((r) => (
-                  <option key={r._id} value={r.name}>
-                    {r.name} ({r.candidates.length} candidates)
+                <option value="">Default minimal cloud-init</option>
+                {(bootTemplates ?? []).map((t) => (
+                  <option key={t._id} value={t.name}>
+                    {t.name}
                   </option>
                 ))}
               </Select>
             </div>
-          )}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <FieldLabel label="Operating System" />
-              <Select
-                value={imageBase}
-                onChange={(e) => setImageBase(e.target.value)}
-              >
-                {BASE_OS_IMAGES.map((img) => (
-                  <option key={img.code} value={img.code}>
-                    {img.label}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div>
-              <FieldLabel label="Project / Tenant" />
-              <Input
-                placeholder="e.g. experiments"
-                tooltip="Optional tag used to group costs and usage reports by project."
-                value={tenant}
-                onChange={(e) => setTenant(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <FieldLabel label="Reserved IP" />
-              <Select
-                value={reservedIp}
-                onChange={(e) => setReservedIp(e.target.value)}
-              >
-                <option value="">Ephemeral public IP</option>
-                {(ipsPage?.page ?? [])
-                  .filter((ip) => ip.status === "created")
-                  .map((ip) => (
-                    <option key={ip.id} value={ip.id}>
-                      {ip.name} ({ip.ip ?? ip.location})
-                    </option>
+            {(keySets ?? []).length > 0 && (
+              <div>
+                <FieldLabel label="SSH Key Sets" />
+                <div className="flex flex-wrap gap-3">
+                  {(keySets ?? []).map((ks) => (
+                    <Checkbox
+                      key={ks._id}
+                      size="sm"
+                      isSelected={selectedKeySets.includes(ks.name)}
+                      onChange={() =>
+                        toggleItem(selectedKeySets, ks.name, setSelectedKeySets)
+                      }
+                      label={`${ks.name} (${ks.publicKeys.length})`}
+                    />
                   ))}
-              </Select>
-            </div>
-            <div>
-              <FieldLabel label="Auto-Expire TTL (Hours)" />
-              <Input
-                type="number"
-                min="1"
-                placeholder="Never"
-                tooltip="Optional lifetime in hours. Expired instances are flagged or pruned during sweeps."
-                value={ttlHours}
-                onChange={(e) => setTtlHours(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div>
-            <FieldLabel label="Cloud-Init Boot Template" />
-            <Select
-              value={bootTemplateName}
-              onChange={(e) => setBootTemplateName(e.target.value)}
-            >
-              <option value="">Default minimal cloud-init</option>
-              {(bootTemplates ?? []).map((t) => (
-                <option key={t._id} value={t.name}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          {(keySets ?? []).length > 0 && (
-            <div>
-              <FieldLabel label="SSH Key Sets" />
-              <div className="flex flex-wrap gap-3">
-                {(keySets ?? []).map((ks) => (
-                  <Checkbox
-                    key={ks._id}
-                    size="sm"
-                    isSelected={selectedKeySets.includes(ks.name)}
-                    onChange={() =>
-                      toggleItem(selectedKeySets, ks.name, setSelectedKeySets)
-                    }
-                    label={`${ks.name} (${ks.publicKeys.length})`}
-                  />
-                ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {(firewalls ?? []).length > 0 && (
-            <div>
-              <FieldLabel label="Firewalls" />
-              <div className="flex flex-wrap gap-3">
-                {(firewalls ?? []).map((fw) => (
-                  <Checkbox
-                    key={fw._id}
-                    size="sm"
-                    isSelected={selectedFirewalls.includes(fw.name)}
-                    onChange={() =>
-                      toggleItem(
-                        selectedFirewalls,
-                        fw.name,
-                        setSelectedFirewalls,
-                      )
-                    }
-                    label={`${fw.name} (${fw.inbound.length} rules)`}
-                  />
-                ))}
+            {(firewalls ?? []).length > 0 && (
+              <div>
+                <FieldLabel label="Firewalls" />
+                <div className="flex flex-wrap gap-3">
+                  {(firewalls ?? []).map((fw) => (
+                    <Checkbox
+                      key={fw._id}
+                      size="sm"
+                      isSelected={selectedFirewalls.includes(fw.name)}
+                      onChange={() =>
+                        toggleItem(
+                          selectedFirewalls,
+                          fw.name,
+                          setSelectedFirewalls,
+                        )
+                      }
+                      label={`${fw.name} (${fw.inbound.length} rules)`}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          <Toggle
-            checked={isProtected}
-            onChange={setIsProtected}
-            label="Enable Delete Protection"
-            description="Prevents accidental deletion and automated sweeps until explicitly unprotected."
-          />
-        </div>
+            <Toggle
+              checked={isProtected}
+              onChange={setIsProtected}
+              label="Enable Delete Protection"
+              description="Prevents accidental deletion and automated sweeps until explicitly unprotected."
+            />
+          </div>
+        )}
       </SlideOver>
 
       <AdoptDialog

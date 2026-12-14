@@ -25,18 +25,17 @@ import {
   Toggle,
 } from "@/components/ui/Controls";
 import { InfoTooltip } from "@/components/ui/Overlay";
+import { useCredentialStatus } from "@/hooks/useCredentialStatus";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { cn } from "@/lib/cn";
 import { parseFxRates, SUPPORTED_CURRENCIES } from "@/lib/currency";
 import { formatLocationName } from "@/lib/providerCatalog";
 import {
   type BackendConfig,
-  type CredentialStatus,
   checkForUpdate,
   deleteProviderCredential,
   getAppVersion,
   installUpdate,
-  listCredentialStatus,
   type ProviderCredentialPayload,
   setCloseToTray,
   setProviderCredential,
@@ -93,9 +92,8 @@ export function SettingsPage({
   );
   const resetSandbox = useMutation(api.sim.hetzner.resetSandbox);
 
-  const [keyringStatuses, setKeyringStatuses] = useState<CredentialStatus[]>(
-    [],
-  );
+  const credentialStatus = useCredentialStatus();
+  const keyringStatuses = credentialStatus.statuses ?? [];
   const [editingProviderId, setEditingProviderId] = useState<string | null>(
     null,
   );
@@ -119,7 +117,6 @@ export function SettingsPage({
   const [fxDraft, setFxDraft] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    void listCredentialStatus().then(setKeyringStatuses);
     void getAppVersion().then(setAppVersion);
   }, []);
 
@@ -191,7 +188,7 @@ export function SettingsPage({
         enabled: true,
         fingerprint: status.fingerprint,
       });
-      setKeyringStatuses(await listCredentialStatus());
+      await credentialStatus.refresh();
       setEditingProviderId(null);
       setForm(EMPTY_FORM);
       setFeedback(`Stored ${accountId} credentials securely in OS Keyring.`);
@@ -210,7 +207,7 @@ export function SettingsPage({
       enabled: false,
       fingerprint: null,
     });
-    setKeyringStatuses(await listCredentialStatus());
+    await credentialStatus.refresh();
     setFeedback(`Removed ${accountId} credentials from OS Keyring.`);
   };
 
