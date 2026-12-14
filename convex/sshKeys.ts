@@ -5,7 +5,7 @@
  * them from `get`/`list`, so the key sets are read from the server's account
  * instead: a key set used by a create on an account leaves `sshKey` rows there
  * (`group` is the key set's name). Where the provider inlines keys at create
- * (no rows), every declared key is a candidate.
+ * (no rows), every declared key is a candidate. Adopted servers get none.
  */
 export type SshKeyRow = { account: string; group?: string; status: string };
 export type KeySetDecl = { name: string; publicKeys: string[] };
@@ -19,9 +19,12 @@ function keyIdentity(line: string): string {
 }
 
 export function sshPublicKeysFor(
-  server: { account: string },
+  server: { account: string; adopted?: boolean },
   opts: { inline: boolean; keySets: KeySetDecl[]; keyRows: SshKeyRow[] },
 ): string[] {
+  // An adopted server was made outside FleetDeck, so no key set of ours is
+  // known to be on it: offer none, and ssh behaves as it would by hand.
+  if (server.adopted) return [];
   let sets: KeySetDecl[];
   if (opts.inline) {
     sets = opts.keySets;
