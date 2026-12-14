@@ -14,6 +14,7 @@
 ### Changed
 
 - Activity & Sync is split into tabs: Sync & Reconciliation Runs, Resource Adoption Runs and Live Event Stream.
+- The Catalog is split into tabs: Synced Server Types and Provider Capabilities Matrix. Its provider filter uses the app's own dropdown.
 - Adopting is split by what it adopts: Instances has "Adopt Instances" (servers), and Infrastructure has "Adopt Resources" (reserved IPs, firewalls, SSH keys and images).
 
 ## 0.1.1 — 2026-12-13
