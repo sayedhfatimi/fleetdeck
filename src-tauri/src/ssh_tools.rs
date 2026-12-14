@@ -244,9 +244,8 @@ fn read_private_only_keys(dir: &Path) -> Vec<(String, String)> {
     let mut found = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        let is_small_file = entry
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() < 64 * 1024);
+        // fs::metadata follows symlinks (DirEntry::metadata doesn't).
+        let is_small_file = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() < 64 * 1024);
         if !is_small_file || path.extension().is_some_and(|e| e == "pub") {
             continue;
         }
@@ -1178,6 +1177,26 @@ mod tests {
             found,
             vec![(
                 dir.join("lonely").display().to_string(),
+                format!("ssh-ed25519 {}", base64_encode(&blob))
+            )]
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_only_keys_behind_symlinks_are_found() {
+        let dir = std::env::temp_dir().join(format!("fd-ssh-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("real")).unwrap();
+        let blob = ed25519_blob();
+        fs::write(dir.join("real/key"), openssh_private_key(&blob, "none")).unwrap();
+        fs::create_dir_all(dir.join("ssh")).unwrap();
+        std::os::unix::fs::symlink(dir.join("real/key"), dir.join("ssh/id_ed25519")).unwrap();
+        assert_eq!(
+            read_private_only_keys(&dir.join("ssh")),
+            vec![(
+                dir.join("ssh/id_ed25519").display().to_string(),
                 format!("ssh-ed25519 {}", base64_encode(&blob))
             )]
         );
