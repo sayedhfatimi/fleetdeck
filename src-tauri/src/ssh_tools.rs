@@ -383,13 +383,19 @@ fn parse_identity_agent(ssh_g: &str) -> AgentConfig {
 }
 
 /// Expands an `IdentityAgent` path as ssh does: a leading `~`, `%d` (home),
-/// `%%`, and `${VAR}`. `None` when a variable or the home is unknown. (Recent
-/// `ssh -G` prints it expanded already; older ones may not.)
+/// `%%`, `${VAR}`, and the legacy whole-value `$VAR`. `None` when a variable
+/// or the home is unknown. (Recent `ssh -G` prints it expanded already; older
+/// ones may not.)
 fn expand_agent_path(
     value: &str,
     home: Option<&Path>,
     env: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
+    // The legacy form: a value starting with `$` (not `${`) names an
+    // environment variable holding the socket path; ssh -G prints it raw.
+    if let Some(name) = value.strip_prefix('$').filter(|n| !n.starts_with('{')) {
+        return env(name);
+    }
     let home_str = || home.map(|h| h.display().to_string());
     let mut out = String::new();
     let mut rest = value;
@@ -1253,6 +1259,17 @@ mod tests {
         // An unset variable or an unknown home can't be expanded.
         assert_eq!(expand_agent_path("${NOPE}/a.sock", home, env), None);
         assert_eq!(expand_agent_path("~/a.sock", None, env), None);
+    }
+
+    #[test]
+    fn the_legacy_dollar_var_form_names_an_environment_variable() {
+        let env = |name: &str| (name == "MY_AGENT").then(|| "/run/my.sock".to_string());
+        let home = Some(Path::new("/home/u"));
+        assert_eq!(
+            expand_agent_path("$MY_AGENT", home, env),
+            Some("/run/my.sock".to_string())
+        );
+        assert_eq!(expand_agent_path("$UNSET_AGENT", home, env), None);
     }
 
     #[test]
