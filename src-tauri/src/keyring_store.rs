@@ -304,6 +304,8 @@ pub struct KeyringStore {
     backend: Arc<dyn SecretBackend>,
     cache: Arc<RwLock<HashMap<String, Cached>>>,
     storage_lock: Arc<Mutex<()>>,
+    forced_flight: Arc<Mutex<()>>,
+    forced_done: Arc<Mutex<(u64, Vec<CredentialStatus>)>>,
     clock: Arc<dyn Fn() -> Instant + Send + Sync>,
 }
 
@@ -323,6 +325,8 @@ impl KeyringStore {
             backend,
             cache: Arc::new(RwLock::new(HashMap::new())),
             storage_lock: Arc::new(Mutex::new(())),
+            forced_flight: Arc::new(Mutex::new(())),
+            forced_done: Arc::new(Mutex::new((0, Vec::new()))),
             clock: Arc::new(Instant::now),
         }
     }
@@ -495,7 +499,7 @@ impl KeyringStore {
         if let Some(cached) = self.fresh_cached(account) {
             return cached;
         }
-        self.read_and_cache(account)
+        self.read_and_cache(account, false)
     }
 
     /// The cached read for an unforced read, unless absent or expired.
@@ -509,9 +513,19 @@ impl KeyringStore {
         cached.fresh(now).then(|| cached.to_result())
     }
 
-    /// Reads the keyring (never the cache) and caches the outcome.
-    fn read_and_cache(&self, account: &str) -> Result<Option<ProviderCredentials>, KeyringError> {
+    /// Reads the keyring and caches the outcome. Unforced, a fresh entry that
+    /// another read cached while this one waited for the lock is used instead.
+    fn read_and_cache(
+        &self,
+        account: &str,
+        force: bool,
+    ) -> Result<Option<ProviderCredentials>, KeyringError> {
         let _guard = self.lock_storage();
+        if !force {
+            if let Some(cached) = self.fresh_cached(account) {
+                return cached;
+            }
+        }
         let found = self.read_provider(account);
         if let Ok(mut guard) = self.cache.write() {
             guard.insert(account.to_string(), Cached::of(&found, (self.clock)()));
@@ -594,26 +608,58 @@ impl KeyringStore {
     /// Each account's status. Unforced, it is served from the session cache where
     /// it can be (so no prompt); `force` reads the keyring again and replaces it.
     pub fn list_status(&self, force: bool) -> Vec<CredentialStatus> {
+        if force {
+            self.forced_status()
+        } else {
+            Self::statuses(|account| self.get_provider(account))
+        }
+    }
+
+    /// A forced status read, single-flight per store: one that arrives while
+    /// another is in progress waits for it and returns its result, rather than
+    /// queueing a second full read (and a second round of prompts).
+    fn forced_status(&self) -> Vec<CredentialStatus> {
+        let seen = self.forced_lock().0;
+        let _flight = self
+            .forced_flight
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        {
+            let done = self.forced_lock();
+            if done.0 != seen {
+                return done.1.clone();
+            }
+        }
+        let statuses = Self::statuses(|account| self.read_and_cache(account, true));
+        let mut done = self.forced_lock();
+        done.0 += 1;
+        done.1 = statuses.clone();
+        statuses
+    }
+
+    /// The count of finished forced reads, and the last one's result.
+    fn forced_lock(&self) -> std::sync::MutexGuard<'_, (u64, Vec<CredentialStatus>)> {
+        self.forced_done
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn statuses(
+        read: impl Fn(&str) -> Result<Option<ProviderCredentials>, KeyringError>,
+    ) -> Vec<CredentialStatus> {
         SUPPORTED_ACCOUNTS
             .iter()
-            .map(|account| {
-                let read = if force {
-                    self.read_and_cache(account)
-                } else {
-                    self.get_provider(account)
-                };
-                match read {
-                    Ok(Some(creds)) => CredentialStatus {
-                        account: (*account).to_string(),
-                        configured: true,
-                        fingerprint: Some(creds.fingerprint()),
-                    },
-                    _ => CredentialStatus {
-                        account: (*account).to_string(),
-                        configured: false,
-                        fingerprint: None,
-                    },
-                }
+            .map(|account| match read(account) {
+                Ok(Some(creds)) => CredentialStatus {
+                    account: (*account).to_string(),
+                    configured: true,
+                    fingerprint: Some(creds.fingerprint()),
+                },
+                _ => CredentialStatus {
+                    account: (*account).to_string(),
+                    configured: false,
+                    fingerprint: None,
+                },
             })
             .collect()
     }
@@ -660,6 +706,7 @@ pub(crate) mod test_support {
         fail_set_in: Mutex<Option<(usize, bool)>>,
         failing_gets: Mutex<HashSet<String>>,
         get_calls: AtomicUsize,
+        slow_gets: Mutex<Option<std::time::Duration>>,
         delete_calls: AtomicUsize,
         /// Deletes left until the failing one.
         fail_delete_in: Mutex<Option<usize>>,
@@ -692,6 +739,11 @@ pub(crate) mod test_support {
         /// Reads of `key` work again.
         pub(crate) fn allow_gets_of(&self, key: &str) {
             self.failing_gets.lock().unwrap().remove(key);
+        }
+
+        /// Every `get` takes this long (a prompt waiting on the user).
+        pub(crate) fn slow_gets(&self, delay: std::time::Duration) {
+            *self.slow_gets.lock().unwrap() = Some(delay);
         }
 
         /// How many `get`s reached the backend (each would be an OS prompt).
@@ -734,6 +786,10 @@ pub(crate) mod test_support {
     impl SecretBackend for MemoryBackend {
         fn get(&self, key: &str) -> Result<Option<String>, KeyringError> {
             self.get_calls.fetch_add(1, Ordering::SeqCst);
+            let delay = *self.slow_gets.lock().unwrap();
+            if let Some(delay) = delay {
+                std::thread::sleep(delay);
+            }
             if self.failing_gets.lock().unwrap().contains(key) {
                 return Err(KeyringError::Backend(format!(
                     "injected failure reading {key}"
@@ -1742,6 +1798,51 @@ mod tests {
         assert!(store.get_provider("gcp").unwrap().is_some());
         assert!(store.get_provider("aws").unwrap().is_none());
         assert_eq!(backend.get_calls(), gets);
+    }
+
+    #[test]
+    fn concurrent_unforced_reads_ask_the_keyring_once() {
+        let backend = MemoryBackend::new();
+        backend.slow_gets(Duration::from_millis(100));
+        let store = KeyringStore::with_backend(backend.clone());
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let readers: Vec<_> = (0..2)
+            .map(|_| {
+                let (store, barrier) = (store.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    store.get_provider("gcp").unwrap()
+                })
+            })
+            .collect();
+        for r in readers {
+            assert!(r.join().unwrap().is_none());
+        }
+        assert_eq!(
+            backend.get_calls(),
+            1,
+            "the second read used the first's result"
+        );
+    }
+
+    #[test]
+    fn a_forced_read_arriving_during_another_uses_its_result() {
+        let backend = MemoryBackend::new();
+        backend.slow_gets(Duration::from_millis(50));
+        let store = KeyringStore::with_backend(backend.clone());
+        let first = {
+            let store = store.clone();
+            std::thread::spawn(move || store.list_status(true))
+        };
+        // Arrives while the first (6 accounts x 50 ms) is in progress.
+        std::thread::sleep(Duration::from_millis(80));
+        let second = store.list_status(true);
+        let first = first.join().unwrap();
+        assert_eq!(backend.get_calls(), 6, "one full read, not two");
+        assert_eq!(second.len(), first.len());
+        // A forced read after it has finished reads again.
+        store.list_status(true);
+        assert_eq!(backend.get_calls(), 12);
     }
 
     #[test]
