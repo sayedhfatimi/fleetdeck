@@ -1228,4 +1228,69 @@ mod tests {
         backend.insert_raw("provider:gcp", &serde_json::to_string(&sa.creds).unwrap());
         assert!(reader.get_provider("gcp").unwrap().is_none());
     }
+
+    /// Service name for tests against the real OS keyring, so running them can never
+    /// touch the owner's `dev.fleetdeck.app` credentials.
+    const OS_TEST_SERVICE: &str = "dev.fleetdeck.app.test";
+
+    /// Saves, reads back, fingerprints and deletes every credential shape in the real
+    /// OS keyring. Run with
+    /// `cargo test --manifest-path src-tauri/Cargo.toml keyring_os_roundtrip -- --ignored`.
+    #[test]
+    #[ignore = "uses the real OS keyring (service dev.fleetdeck.app.test)"]
+    fn keyring_os_roundtrip_all_credentials() {
+        assert_ne!(OS_TEST_SERVICE, KEYRING_SERVICE);
+        let backend: Arc<OsBackend> = Arc::new(OsBackend::new(OS_TEST_SERVICE));
+        for f in all_fixtures() {
+            let header_key = format!("provider:{}", f.account);
+            // Leftovers from an interrupted run.
+            KeyringStore::with_backend(backend.clone())
+                .delete_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: cleanup failed: {e}", f.label));
+
+            let status = KeyringStore::with_backend(backend.clone())
+                .set_provider(f.account, f.creds.clone())
+                .unwrap_or_else(|e| panic!("{}: save failed: {e}", f.label));
+            assert_eq!(
+                status.fingerprint.as_deref(),
+                Some(f.fingerprint.as_str()),
+                "{}",
+                f.label
+            );
+
+            // A fresh store bypasses the session cache.
+            let read = KeyringStore::with_backend(backend.clone())
+                .get_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: read failed: {e}", f.label))
+                .unwrap_or_else(|| panic!("{}: not found after save", f.label));
+            assert_eq!(json_of(&read), json_of(&f.creds), "{}", f.label);
+            assert_eq!(read.fingerprint(), f.fingerprint, "{}", f.label);
+
+            let header = backend.get(&header_key).unwrap().unwrap();
+            let json = serde_json::to_string(&f.creds).unwrap();
+            let chunks = if utf16_len(&json) > 1000 {
+                let (generation, count, _) = parse_header(&header);
+                chunk_keys(f.account, &generation, count)
+            } else {
+                assert_eq!(header, json, "{}", f.label);
+                Vec::new()
+            };
+
+            KeyringStore::with_backend(backend.clone())
+                .delete_provider(f.account)
+                .unwrap_or_else(|e| panic!("{}: delete failed: {e}", f.label));
+            assert!(
+                KeyringStore::with_backend(backend.clone())
+                    .get_provider(f.account)
+                    .unwrap()
+                    .is_none(),
+                "{}: still readable after delete",
+                f.label
+            );
+            assert_eq!(backend.get(&header_key).unwrap(), None, "{}", f.label);
+            for key in chunks {
+                assert_eq!(backend.get(&key).unwrap(), None, "{}: {key} left", f.label);
+            }
+        }
+    }
 }
