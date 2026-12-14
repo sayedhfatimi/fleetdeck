@@ -7,12 +7,14 @@ import {
   Shield01,
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/Overlay";
+import { cn } from "@/lib/cn";
 import { formatRelativeTime } from "@/lib/currency";
+import type { ActivityRoute } from "@/lib/navigation";
 
 function SweepRunDetails({ runIds }: { runIds: string[] }) {
   const reports = useQuery(api.reconciliation.getSweepReports, { runIds });
@@ -125,10 +127,75 @@ function SweepRunDetails({ runIds }: { runIds: string[] }) {
   );
 }
 
-export function ActivityPage() {
+function AdoptRunResult({ runId }: { runId: string }) {
+  const report = useQuery(api.adopt.getAdoptReport, { runId });
+  if (report === undefined) return null;
+  if (report === null) {
+    return <span className="text-text-quaternary">Run no longer kept</span>;
+  }
+  if (report.failure) {
+    return (
+      <Badge tone="error" dot>
+        Failed: {report.failure}
+      </Badge>
+    );
+  }
+  if (report.finishedAt === undefined) {
+    return (
+      <Badge tone="brand" dot>
+        Running
+      </Badge>
+    );
+  }
+  const written = report.adopted + report.noCarrier;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      {written === 0 ? (
+        <Badge tone="warning" dot>
+          Nothing matched
+        </Badge>
+      ) : (
+        <Badge tone="success" dot>
+          {written} adopted
+        </Badge>
+      )}
+      {report.noCarrier > 0 && (
+        <Badge tone="warning" dot>
+          {report.noCarrier} untagged
+        </Badge>
+      )}
+      {report.skipped > 0 && (
+        <Badge tone="neutral">{report.skipped} skipped</Badge>
+      )}
+    </span>
+  );
+}
+
+export function ActivityPage({
+  route,
+}: {
+  route: ActivityRoute;
+  onRouteChange: (route: ActivityRoute) => void;
+}) {
+  const focusRunId = route.runId;
   const events = useQuery(api.reconciliation.listEvents, { limit: 100 });
   const runs = useQuery(api.reconciliation.listReconciliationRuns);
   const adoptRecords = useQuery(api.adopt.listAdoptRecords);
+
+  // Scroll a linked adoption run into view once, when its row first renders.
+  const scrolledTo = useRef<string | null>(null);
+  const focusLoaded = Boolean(
+    focusRunId && adoptRecords?.some((r) => r.runId === focusRunId),
+  );
+  useEffect(() => {
+    if (!focusRunId || !focusLoaded || scrolledTo.current === focusRunId) {
+      return;
+    }
+    scrolledTo.current = focusRunId;
+    document
+      .getElementById(`adopt-run-${focusRunId}`)
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusRunId, focusLoaded]);
   const reconcileNow = useMutation(api.reconciliation.reconcileNow);
   const [busy, setBusy] = useState(false);
 
@@ -235,14 +302,19 @@ export function ActivityPage() {
             {(adoptRecords ?? []).map((rec) => (
               <div
                 key={rec._id}
-                className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs"
+                id={`adopt-run-${rec.runId}`}
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs",
+                  rec.runId === focusRunId && "bg-bg-brand-primary",
+                )}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge tone="brand">{rec.kind}</Badge>
                   <span className="font-mono text-text-primary">
                     {rec.account}
                   </span>
                   <span className="text-text-tertiary">{rec.matchSummary}</span>
+                  <AdoptRunResult runId={rec.runId} />
                 </div>
                 <span className="text-text-quaternary">
                   {formatRelativeTime(rec.createdAt)}

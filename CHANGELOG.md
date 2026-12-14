@@ -6,6 +6,10 @@
 
 - Open SSH logs in when many keys are loaded locally or in an SSH agent such as 1Password. FleetDeck now offers only the keys of the server's SSH key sets (`ssh -i <key>.pub -o IdentitiesOnly=yes`), so ssh no longer runs out of attempts on other keys first. A key that exists only in the agent works too. Copy SSH command copies the same command.
 
+### Added
+
+- Adopting confirms itself: a toast when the run starts, and another with its result (what was adopted, that nothing matched, or why it failed), each with a link to the run under Activity. The run list there now shows each run's result.
+
 ### Changed
 
 - Adopting is split by what it adopts: Instances has "Adopt Instances" (servers), and Infrastructure has "Adopt Resources" (reserved IPs, firewalls, SSH keys and images).

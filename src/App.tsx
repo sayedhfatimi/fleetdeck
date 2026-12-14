@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { AdoptionResultToasts } from "@/components/adopt/AdoptionResultToasts";
 import { ParticleBackground } from "@/components/effects/ParticleBackground";
 import { AppShell, type NavSection } from "@/components/layout/AppShell";
 import { BrandLockup } from "@/components/ui/BrandLockup";
@@ -22,8 +23,10 @@ import { Button } from "@/components/ui/Button";
 import { CommandPalette } from "@/components/ui/CommandPalette";
 import { Toast } from "@/components/ui/Toast";
 import { useFleetNotifications } from "@/hooks/useFleetNotifications";
+import { type Navigation, NavigationContext } from "@/hooks/useNavigation";
 import { useTheme } from "@/hooks/useTheme";
 import { formatMultiCurrencyTotals, parseFxRates } from "@/lib/currency";
+import { type ActivityRoute, DEFAULT_ACTIVITY_ROUTE } from "@/lib/navigation";
 import { notifyDesktop } from "@/lib/notifications";
 import {
   type BackendConfig,
@@ -52,6 +55,23 @@ function ConnectedWorkspace({
   useFleetNotifications();
   const [section, setSection] = useState<NavSection>("dashboard");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
+  const [activityRoute, setActivityRoute] = useState<ActivityRoute>(
+    DEFAULT_ACTIVITY_ROUTE,
+  );
+  // Opening a page from the menu keeps Activity's tab but drops any run it pointed at.
+  const goTo = useCallback((next: NavSection) => {
+    if (next === "activity") setActivityRoute((r) => ({ tab: r.tab }));
+    setSection(next);
+  }, []);
+  const navigation = useMemo<Navigation>(
+    () => ({
+      openActivity: (route) => {
+        setActivityRoute(route);
+        setSection("activity");
+      },
+    }),
+    [],
+  );
   const [launchOpen, setLaunchOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [reconciling, setReconciling] = useState(false);
@@ -214,12 +234,13 @@ function ConnectedWorkspace({
   }, [settings?.autoReconcileOnWake, handleReconcile]);
 
   return (
-    <>
+    <NavigationContext.Provider value={navigation}>
       <Toast isDark={isDark} />
+      <AdoptionResultToasts />
       <CommandPalette
         open={paletteOpen}
         onOpenChange={setPaletteOpen}
-        onNavigate={setSection}
+        onNavigate={goTo}
         onLaunch={() => {
           setSection("instances");
           setLaunchOpen(true);
@@ -230,7 +251,7 @@ function ConnectedWorkspace({
       />
       <AppShell
         active={section}
-        onSelect={setSection}
+        onSelect={goTo}
         themeMode={mode}
         onThemeChange={setMode}
         sandboxMode={settings?.sandboxMode ?? false}
@@ -261,7 +282,7 @@ function ConnectedWorkspace({
           <DashboardPage
             onNavigate={(next) => {
               if (next === "settings") setSettingsTab("providers");
-              setSection(next);
+              goTo(next);
             }}
             onOpenLaunch={() => {
               setSection("instances");
@@ -281,7 +302,12 @@ function ConnectedWorkspace({
         {section === "infrastructure" && <InfrastructurePage />}
         {section === "catalog" && <CatalogPage />}
         {section === "usage" && <UsagePage />}
-        {section === "activity" && <ActivityPage />}
+        {section === "activity" && (
+          <ActivityPage
+            route={activityRoute}
+            onRouteChange={setActivityRoute}
+          />
+        )}
         {section === "settings" && (
           <SettingsPage
             themeMode={mode}
@@ -291,7 +317,7 @@ function ConnectedWorkspace({
           />
         )}
       </AppShell>
-    </>
+    </NavigationContext.Provider>
   );
 }
 

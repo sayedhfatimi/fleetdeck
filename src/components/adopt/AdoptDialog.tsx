@@ -4,7 +4,11 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { FieldLabel, Input, Select, Textarea } from "@/components/ui/Controls";
 import { SlideOver } from "@/components/ui/Overlay";
+import { toast } from "@/components/ui/Toast";
+import { useNavigation } from "@/hooks/useNavigation";
 import { ADOPT_KIND_LABELS, type AdoptKind, buildAdoptArgs } from "@/lib/adopt";
+import { adoptionWatches, describeAdoptStart } from "@/lib/adoptionToasts";
+import { showNotice } from "@/lib/notice";
 import type { AccountOption } from "@/lib/providerCatalog";
 
 /**
@@ -27,6 +31,7 @@ export function AdoptDialog({
   description: string;
 }) {
   const startAdopt = useMutation(api.adopt.startAdopt);
+  const { openActivity } = useNavigation();
   // The first offered account (the sandbox in Sandbox Mode) until the user
   // picks one, and again if their pick stops being offered.
   const [picked, setPicked] = useState<string | null>(null);
@@ -51,7 +56,7 @@ export function AdoptDialog({
     setErrorMsg(null);
     setSubmitting(true);
     try {
-      await startAdopt(
+      const runId = await startAdopt(
         buildAdoptArgs({
           account,
           kind,
@@ -62,11 +67,18 @@ export function AdoptDialog({
           tenant,
         }),
       );
+      adoptionWatches.add(runId);
+      showNotice(describeAdoptStart({ kind, account }), {
+        label: "View run",
+        onClick: () => openActivity({ tab: "adoption", runId }),
+      });
       onClose();
       setPrefix("");
       setIds("");
     } catch (err) {
-      setErrorMsg((err as Error).message);
+      const message = (err as Error).message;
+      setErrorMsg(message);
+      toast.error(`Couldn't start the adoption: ${message}`);
     } finally {
       setSubmitting(false);
     }
