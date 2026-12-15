@@ -62,6 +62,30 @@ jobs:
           echo "stub sidecar: $sidecar"
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+  # Clippy on the macOS target: cfg(target_os = "macos") code is not compiled by check-rust.
+  clippy-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Create placeholder sidecar and resource stubs for the runner's triple
+        shell: bash
+        run: |
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          sidecar="src-tauri/binaries/convex-local-backend-${triple}"
+          mkdir -p src-tauri/binaries src-tauri/resources dist
+          touch "$sidecar"
+          chmod +x "$sidecar"
+          echo '{}' > src-tauri/resources/convex-push.json
+          echo '<!doctype html>' > dist/index.html
+          echo "stub sidecar: $sidecar"
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
   # Saves, reads back, fingerprints and deletes every provider credential shape in
   # the runner's real OS keyring (service dev.fleetdeck.app.test, never the app's).
   keyring-os:
