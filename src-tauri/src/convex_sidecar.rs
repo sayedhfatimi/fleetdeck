@@ -63,7 +63,10 @@ impl Drop for ConvexSidecar {
 
 fn free_loopback_port() -> Result<u16, SidecarError> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(SidecarError::PortAlloc)?;
-    Ok(listener.local_addr().map_err(SidecarError::PortAlloc)?.port())
+    Ok(listener
+        .local_addr()
+        .map_err(SidecarError::PortAlloc)?
+        .port())
 }
 
 fn target_triple() -> &'static str {
@@ -90,7 +93,11 @@ fn target_triple() -> &'static str {
 }
 
 fn resolve_binary_path() -> Result<PathBuf, SidecarError> {
-    let ext = if cfg!(target_os = "windows") { ".exe" } else { "" };
+    let ext = if cfg!(target_os = "windows") {
+        ".exe"
+    } else {
+        ""
+    };
     let mut candidates = Vec::new();
 
     if let Ok(exe) = std::env::current_exe() {
@@ -507,9 +514,15 @@ mod tests {
             .send()
             .await
             .expect("mutation request should succeed");
-        assert!(init_resp.status().is_success(), "ensureInitialized HTTP failed");
+        assert!(
+            init_resp.status().is_success(),
+            "ensureInitialized HTTP failed"
+        );
         let init_body: serde_json::Value = init_resp.json().await.unwrap();
-        assert_eq!(init_body.get("status").and_then(|v| v.as_str()), Some("success"));
+        assert_eq!(
+            init_body.get("status").and_then(|v| v.as_str()),
+            Some("success")
+        );
         let fleet_id = init_body
             .pointer("/value/fleetId")
             .and_then(|v| v.as_str())
@@ -525,14 +538,20 @@ mod tests {
             .send()
             .await
             .expect("sandbox HTTP route should answer");
-        assert!(sim_resp.status().is_success(), "sandbox /server_types failed");
+        assert!(
+            sim_resp.status().is_success(),
+            "sandbox /server_types failed"
+        );
         let sim_body: serde_json::Value = sim_resp.json().await.unwrap();
         let count = sim_body
             .pointer("/server_types")
             .and_then(|v| v.as_array())
             .map(|a| a.len())
             .unwrap_or(0);
-        assert!(count >= 5, "expected >=5 simulated server types, got {count}");
+        assert!(
+            count >= 5,
+            "expected >=5 simulated server types, got {count}"
+        );
 
         // 3. Verify idempotency: second deploy call skips via fingerprint stamp
         deploy_bundled_functions(

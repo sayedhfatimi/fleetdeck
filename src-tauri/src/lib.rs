@@ -90,7 +90,12 @@ fn set_close_to_tray(state: State<'_, AppState>, enabled: bool) {
 }
 
 #[tauri::command]
-fn update_tray_summary(app: AppHandle, state: State<'_, AppState>, summary: String, tooltip: String) {
+fn update_tray_summary(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    summary: String,
+    tooltip: String,
+) {
     if let Ok(guard) = state.tray.lock() {
         if let Some(handles) = guard.as_ref() {
             let _ = handles.status_item.set_text(&summary);

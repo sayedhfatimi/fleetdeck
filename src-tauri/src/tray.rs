@@ -29,13 +29,8 @@ pub fn setup_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<TrayHandles<R
         None::<&str>,
     )?;
     let open_item = MenuItem::with_id(app, MENU_OPEN_ID, "Open FleetDeck", true, None::<&str>)?;
-    let reconcile_item = MenuItem::with_id(
-        app,
-        MENU_RECONCILE_ID,
-        "Reconcile Now",
-        true,
-        None::<&str>,
-    )?;
+    let reconcile_item =
+        MenuItem::with_id(app, MENU_RECONCILE_ID, "Reconcile Now", true, None::<&str>)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, MENU_QUIT_ID, "Quit FleetDeck", true, None::<&str>)?;
