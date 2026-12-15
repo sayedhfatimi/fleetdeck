@@ -27,10 +27,7 @@ pub fn spawn_wake_monitor<R: Runtime>(app: AppHandle<R>) {
             if let Ok(elapsed) = now_wall.duration_since(last_wall) {
                 if elapsed.as_secs() >= WAKE_GAP_THRESHOLD_SECS {
                     let slept_seconds = elapsed.as_secs().saturating_sub(POLL_INTERVAL_SECS);
-                    let _ = app.emit(
-                        "fleetdeck://system-woke",
-                        WakePayload { slept_seconds },
-                    );
+                    let _ = app.emit("fleetdeck://system-woke", WakePayload { slept_seconds });
                 }
             }
             last_wall = now_wall;
