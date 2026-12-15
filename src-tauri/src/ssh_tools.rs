@@ -934,7 +934,7 @@ pub fn open_ssh_terminal(host: &str, user: &str, public_keys: &[String]) -> Resu
             .raw_arg(windows_console_command(&paths, &target))
             .spawn()
             .map_err(|e| e.to_string())?;
-        return Ok(());
+        Ok(())
     }
 
     #[cfg(target_os = "linux")]
