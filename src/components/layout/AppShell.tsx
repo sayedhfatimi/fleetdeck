@@ -33,7 +33,11 @@ import { Button } from "@/components/ui/Button";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { copyText, readText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
-import { cycleThemeItem } from "@/lib/colorThemes";
+import {
+  type ColorThemeId,
+  cycleThemeItem,
+  getColorTheme,
+} from "@/lib/colorThemes";
 import { formatRelativeTime } from "@/lib/currency";
 import type { UpdateStatus } from "@/lib/tauri";
 import { updateNotice } from "@/lib/updates";
@@ -73,6 +77,7 @@ type AppShellProps = {
   onSelect: (section: NavSection) => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
+  colorTheme: ColorThemeId;
   /** Set while the colour theme has one variant: the mode controls are disabled. */
   singleVariantNote: string | null;
   sandboxMode: boolean;
@@ -97,6 +102,7 @@ export function AppShell({
   onSelect,
   themeMode,
   onThemeChange,
+  colorTheme,
   singleVariantNote,
   sandboxMode,
   lastReconciledAt,
@@ -144,7 +150,7 @@ export function AppShell({
       document.removeEventListener("contextmenu", handleGlobalContextMenu);
   }, [globalMenu.openAt]);
 
-  const cycleItem = cycleThemeItem(themeMode, singleVariantNote);
+  const cycleItem = cycleThemeItem(themeMode, getColorTheme(colorTheme));
 
   const handleGlobalMenuAction = (key: string | number) => {
     const ctx = globalMenu.data;

@@ -282,6 +282,7 @@ function ConnectedWorkspace({
           onSelect={goTo}
           themeMode={mode}
           onThemeChange={setMode}
+          colorTheme={colorTheme}
           singleVariantNote={singleVariantNote}
           sandboxMode={settings?.sandboxMode ?? false}
           lastReconciledAt={settings?.lastReconciledAt}
