@@ -1,18 +1,99 @@
 import { describe, expect, it } from "vitest";
 import { COLOR_THEMES } from "./colorThemes";
-import { colorThemeCommands, firstRunnable } from "./commandPalette";
+import {
+  colorThemeCommands,
+  commandForEnter,
+  filterCommands,
+} from "./commandPalette";
 
-describe("firstRunnable", () => {
-  it("returns the first command that isn't disabled", () => {
+type Cmd = {
+  id: string;
+  label: string;
+  group: string;
+  hint?: string;
+  note?: string;
+  disabled?: boolean;
+};
+
+const NOTE = "Nord has only a dark variant";
+/** The palette's theme commands as they stand with Nord selected. */
+const NORD_COMMANDS: Cmd[] = [
+  {
+    id: "nav-settings",
+    label: "Go to Settings",
+    group: "Navigation",
+    hint: "Keyring, Theme, Sandbox",
+  },
+  {
+    id: "theme-system",
+    label: "Theme: Follow OS System",
+    group: "Theme",
+    note: NOTE,
+    disabled: true,
+  },
+  {
+    id: "theme-light",
+    label: "Theme: Light Mode",
+    group: "Theme",
+    note: NOTE,
+    disabled: true,
+  },
+  {
+    id: "theme-dark",
+    label: "Theme: Dark Mode",
+    group: "Theme",
+    note: NOTE,
+    disabled: true,
+  },
+  ...colorThemeCommands("nord").map((c) => ({ ...c, group: "Theme" })),
+];
+
+describe("commandForEnter", () => {
+  it("runs the first visible command", () => {
     expect(
-      firstRunnable([
+      commandForEnter<{ id: string; disabled?: boolean }>([
+        { id: "a" },
+        { id: "b" },
+      ])?.id,
+    ).toBe("a");
+  });
+
+  it("does nothing when the first visible command is disabled", () => {
+    expect(
+      commandForEnter<{ id: string; disabled?: boolean }>([
         { id: "a", disabled: true },
         { id: "b" },
-        { id: "c", disabled: false },
-      ])?.id,
-    ).toBe("b");
-    expect(firstRunnable([{ id: "a", disabled: true }])).toBeUndefined();
-    expect(firstRunnable([])).toBeUndefined();
+      ]),
+    ).toBeUndefined();
+    expect(commandForEnter([])).toBeUndefined();
+  });
+
+  it("never runs another theme when a disabled mode command is on top", () => {
+    const filtered = filterCommands(NORD_COMMANDS, "dark");
+    expect(filtered[0]?.id).toBe("theme-dark");
+    expect(commandForEnter(filtered)).toBeUndefined();
+  });
+});
+
+describe("filterCommands", () => {
+  it("matches label, group and hint", () => {
+    expect(filterCommands(NORD_COMMANDS, "keyring").map((c) => c.id)).toEqual([
+      "nav-settings",
+    ]);
+    expect(filterCommands(NORD_COMMANDS, "  ").length).toBe(
+      NORD_COMMANDS.length,
+    );
+    expect(filterCommands(NORD_COMMANDS, "current").map((c) => c.id)).toEqual([
+      "color-theme-nord",
+    ]);
+  });
+
+  it("leaves the single-variant note out of the search text", () => {
+    expect(filterCommands(NORD_COMMANDS, "variant")).toEqual([]);
+    expect(filterCommands(NORD_COMMANDS, "dark").map((c) => c.id)).toEqual([
+      "theme-dark",
+      "color-theme-one-dark-pro",
+    ]);
   });
 });
 

@@ -31,7 +31,11 @@ import type { NavSection } from "@/components/layout/AppShell";
 import { useServerSsh } from "@/hooks/useServerSsh";
 import type { ThemeMode } from "@/hooks/useTheme";
 import type { ColorThemeId } from "@/lib/colorThemes";
-import { colorThemeCommands, firstRunnable } from "@/lib/commandPalette";
+import {
+  colorThemeCommands,
+  commandForEnter,
+  filterCommands,
+} from "@/lib/commandPalette";
 import { availableActions } from "@/lib/resourceActions";
 
 type PaletteCommand = {
@@ -40,6 +44,8 @@ type PaletteCommand = {
   group: "Actions" | "Navigation" | "Instances" | "Theme";
   hint?: string;
   icon: ReactNode;
+  /** Shown in place of the hint and not searched (why a command is disabled). */
+  note?: string;
   /** Shown but not runnable (the mode commands under a single-variant theme). */
   disabled?: boolean;
   run: () => void;
@@ -184,7 +190,7 @@ export function CommandPalette({
         id: "theme-system",
         label: "Theme: Follow OS System",
         group: "Theme",
-        hint: singleVariantNote ?? undefined,
+        note: singleVariantNote ?? undefined,
         disabled: singleVariantNote !== null,
         icon: <Monitor01 className="size-4" />,
         run: () => onThemeChange("system"),
@@ -193,7 +199,7 @@ export function CommandPalette({
         id: "theme-light",
         label: "Theme: Light Mode",
         group: "Theme",
-        hint: singleVariantNote ?? undefined,
+        note: singleVariantNote ?? undefined,
         disabled: singleVariantNote !== null,
         icon: <Sun className="size-4" />,
         run: () => onThemeChange("light"),
@@ -202,7 +208,7 @@ export function CommandPalette({
         id: "theme-dark",
         label: "Theme: Dark Mode",
         group: "Theme",
-        hint: singleVariantNote ?? undefined,
+        note: singleVariantNote ?? undefined,
         disabled: singleVariantNote !== null,
         icon: <Moon01 className="size-4" />,
         run: () => onThemeChange("dark"),
@@ -252,16 +258,10 @@ export function CommandPalette({
     singleVariantNote,
   ]);
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return commands;
-    return commands.filter(
-      (c) =>
-        c.label.toLowerCase().includes(q) ||
-        c.group.toLowerCase().includes(q) ||
-        (c.hint?.toLowerCase().includes(q) ?? false),
-    );
-  }, [commands, query]);
+  const filtered = useMemo(
+    () => filterCommands(commands, query),
+    [commands, query],
+  );
 
   const execute = (cmd: PaletteCommand) => {
     onOpenChange(false);
@@ -298,7 +298,7 @@ export function CommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                const first = firstRunnable(filtered);
+                const first = commandForEnter(filtered);
                 if (e.key === "Enter" && first) {
                   e.preventDefault();
                   execute(first);
@@ -338,7 +338,7 @@ export function CommandPalette({
                   <span className="truncate">{item.label}</span>
                 </span>
                 <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                  {item.hint ?? item.group}
+                  {item.note ?? item.hint ?? item.group}
                 </span>
               </ListBoxItem>
             )}
