@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { THEME_TOKENS } from "./colorThemes";
+import {
+  contrastRatio,
+  SELECTED_FILL_CONTRAST,
+  THEME_TOKENS,
+} from "./colorThemes";
 import VALEON_0_1_2 from "./themeCss.valeon-0.1.2.json";
 
 /**
@@ -87,5 +91,25 @@ describe("Valeon stylesheet", () => {
     const expected = [...THEME_TOKENS].sort();
     expect(baseColourVars(ROOT)).toEqual(expected);
     expect(baseColourVars(DARK)).toEqual(expected);
+  });
+});
+
+describe("Valeon's selected-item fill", () => {
+  // --sidebar-accent is the selected nav item (on --sidebar) and the focused
+  // row in menus, selects and the palette (on --popover, and --card around
+  // them). Colour themes must make it stand out at least as much as Valeon's
+  // smallest ratio for those pairs: light 1.1183 (on --sidebar), dark 1.0508
+  // (on --card and --popover).
+  it.each([
+    ["light", ROOT],
+    ["dark", DARK_CASCADE],
+  ] as const)("records Valeon's smallest ratio in %s", (variant, decls) => {
+    const ratios = (["sidebar", "popover", "card"] as const).map((surface) =>
+      contrastRatio(
+        decls["--sidebar-accent"] ?? "",
+        decls[`--${surface}`] ?? "",
+      ),
+    );
+    expect(Math.min(...ratios)).toBeCloseTo(SELECTED_FILL_CONTRAST[variant], 4);
   });
 });
