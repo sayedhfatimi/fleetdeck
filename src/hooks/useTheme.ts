@@ -1,27 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   applyThemeToRoot,
+  COLOR_THEME_KEY,
   type ColorThemeId,
   getColorTheme,
+  MODE_KEY,
   onlyVariantNote,
   readStoredColorTheme,
   resolveVariant,
+  storeColorTheme,
+  storeThemeSnapshot,
   type ThemeMode,
-  themeSnapshot,
   windowThemeFor,
 } from "@/lib/colorThemes";
 import { setWindowTheme } from "@/lib/tauri";
 
 export type { ThemeMode };
 
-const STORAGE_KEY = "fleetdeck:theme";
-const COLOR_THEME_KEY = "fleetdeck:color-theme";
-/** Read by the start-up script in index.html to theme the first paint. */
-const SNAPSHOT_KEY = "fleetdeck:theme-snapshot";
-
 function readInitialTheme(): ThemeMode {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(MODE_KEY);
     if (raw === "light" || raw === "dark" || raw === "system") return raw;
   } catch {
     // ignore storage errors
@@ -68,9 +66,7 @@ export function useTheme() {
         applyThemeToRoot(document.documentElement, theme, variant);
       }
       try {
-        const snapshot = themeSnapshot(theme);
-        if (snapshot) localStorage.setItem(SNAPSHOT_KEY, snapshot);
-        else localStorage.removeItem(SNAPSHOT_KEY);
+        storeThemeSnapshot(localStorage, theme);
       } catch {
         // ignore storage errors
       }
@@ -82,7 +78,7 @@ export function useTheme() {
   const setMode = useCallback((next: ThemeMode) => {
     setModeState(next);
     try {
-      localStorage.setItem(STORAGE_KEY, next);
+      localStorage.setItem(MODE_KEY, next);
     } catch {
       // ignore storage errors
     }
@@ -92,7 +88,7 @@ export function useTheme() {
   const setColorTheme = useCallback((next: ColorThemeId) => {
     setColorThemeState(next);
     try {
-      localStorage.setItem(COLOR_THEME_KEY, next);
+      storeColorTheme(localStorage, next);
     } catch {
       // ignore storage errors
     }
