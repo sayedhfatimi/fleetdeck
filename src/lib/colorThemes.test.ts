@@ -8,6 +8,7 @@ import {
   type ColorThemeId,
   contrastRatio,
   cssVarsFor,
+  cycleThemeItem,
   DEFAULT_COLOR_THEME,
   getColorTheme,
   hexToHsl,
@@ -466,5 +467,26 @@ describe("theme storage", () => {
       "fleetdeck:color-theme",
       "fleetdeck:theme-snapshot",
     ]);
+  });
+});
+
+describe("cycleThemeItem", () => {
+  it("cycles System → Light → Dark and shows the mode", () => {
+    expect(cycleThemeItem("system", null)).toEqual({
+      disabled: false,
+      addon: "system",
+      next: "light",
+    });
+    expect(cycleThemeItem("light", null).next).toBe("dark");
+    expect(cycleThemeItem("dark", null).next).toBe("system");
+  });
+
+  it("is disabled with the note in place of the mode for a single-variant theme", () => {
+    const note = onlyVariantNote(getColorTheme("nord"));
+    expect(cycleThemeItem("light", note)).toEqual({
+      disabled: true,
+      addon: "Nord has only a dark variant",
+      next: "light",
+    });
   });
 });
