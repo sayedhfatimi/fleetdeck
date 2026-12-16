@@ -33,6 +33,7 @@ import { Button } from "@/components/ui/Button";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { copyText, readText } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
+import { cycleThemeItem } from "@/lib/colorThemes";
 import { formatRelativeTime } from "@/lib/currency";
 import type { UpdateStatus } from "@/lib/tauri";
 import { updateNotice } from "@/lib/updates";
@@ -143,6 +144,8 @@ export function AppShell({
       document.removeEventListener("contextmenu", handleGlobalContextMenu);
   }, [globalMenu.openAt]);
 
+  const cycleItem = cycleThemeItem(themeMode, singleVariantNote);
+
   const handleGlobalMenuAction = (key: string | number) => {
     const ctx = globalMenu.data;
     switch (String(key)) {
@@ -192,13 +195,7 @@ export function AppShell({
         onSelect("settings");
         break;
       case "theme-cycle": {
-        const next: ThemeMode =
-          themeMode === "system"
-            ? "light"
-            : themeMode === "light"
-              ? "dark"
-              : "system";
-        onThemeChange(next);
+        if (!cycleItem.disabled) onThemeChange(cycleItem.next);
         break;
       }
     }
@@ -456,7 +453,7 @@ export function AppShell({
 
         <Dropdown.Item
           id="theme-cycle"
-          isDisabled={singleVariantNote !== null}
+          isDisabled={cycleItem.disabled}
           icon={
             themeMode === "dark"
               ? Moon01
@@ -464,7 +461,7 @@ export function AppShell({
                 ? Sun
                 : Monitor01
           }
-          addon={themeMode}
+          addon={cycleItem.addon}
         >
           Cycle Theme
         </Dropdown.Item>

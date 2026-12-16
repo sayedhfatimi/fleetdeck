@@ -668,6 +668,21 @@ export function onlyVariantNote(theme: ColorTheme): string | null {
   return `${theme.name} has only a ${variants[0]} variant`;
 }
 
+/**
+ * The right-click menu's "Cycle Theme" item: System → Light → Dark, with the
+ * mode as its addon. Under a single-variant theme it is disabled, shows the
+ * note in place of the mode, and cycling leaves the mode as it is.
+ */
+export function cycleThemeItem(
+  mode: ThemeMode,
+  note: string | null,
+): { disabled: boolean; addon: string; next: ThemeMode } {
+  if (note !== null) return { disabled: true, addon: note, next: mode };
+  const next: ThemeMode =
+    mode === "system" ? "light" : mode === "light" ? "dark" : "system";
+  return { disabled: false, addon: mode, next };
+}
+
 /** What to pass to `setWindowTheme` for the native window. */
 export function windowThemeFor(theme: ColorTheme, mode: ThemeMode): ThemeMode {
   const variants = variantsOf(theme);
