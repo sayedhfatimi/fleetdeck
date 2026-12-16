@@ -195,7 +195,11 @@ function buildPalette(
     sidebar: c.sidebar,
     "sidebar-foreground": c.foreground,
     "sidebar-accent":
-      c.sidebarAccent ?? mix(c.sidebar, c.primary, dark ? 0.14 : 0.1),
+      c.sidebarAccent ??
+      // Light: a faint tint of the background, so brand text on it keeps AA.
+      (dark
+        ? mix(c.sidebar, c.primary, 0.14)
+        : mix(c.background, c.primary, 0.08)),
     "sidebar-accent-foreground":
       c.sidebarAccentForeground ?? (dark ? c.primary : c.foreground),
     "sidebar-border": c.border,
@@ -433,13 +437,13 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#FDF6E3", // base3
         card: "#FDF6E3", // base3
-        foreground: "196 12.9% 36%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
+        foreground: "196 12.9% 37%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
         secondary: "#EEE8D5", // base2
         secondaryForeground: "#586E75", // base01
         muted: "#EEE8D5", // base2
         mutedForeground: "180 6.9% 42%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
         border: mix("#EEE8D5", "#93A1A1", 0.3), // base2 toward base1
-        primary: "204.8 69.4% 41%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
+        primary: "204.8 69.4% 38%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
         primaryForeground: "#FDF6E3",
         destructive: "1 71.2% 50%", // red #DC322F (L 52.4%): lightness only, for 4.5:1
         destructiveForeground: "#FDF6E3",
@@ -456,12 +460,13 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#073642", // base02
         mutedForeground: "194.5 14.1% 59%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
         border: mix("#073642", "#586E75", 0.3), // base02 toward base01
-        primary: "204.8 69.4% 52%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
+        primary: "204.8 69.4% 58%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
         primaryForeground: "#002B36",
         destructive: "1 71.2% 69%", // red #DC322F (L 52.4%): lightness only, for 4.5:1
         destructiveForeground: "#002B36",
         sidebar: "#073642", // base02
-        sidebarAccentForeground: "180 6.9% 65%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
+        sidebarAccent: "#002B36", // base03: the tint of base02 left blue text below AA
+        sidebarAccentForeground: "#93A1A1", // base1
         charts: ["#268BD2", "#859900", "#B58900", "#D33682", "#2AA198"],
         ...STATUS_DARK,
       }),
@@ -486,8 +491,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#F8F9FA", // sideBar.background
         mutedForeground: "214.3 12.8% 46%", // descriptionForeground #021a3c7a on background #8490A0 (L 57.3%): lightness only, for 4.5:1
         border: "#EAEDEF", // panel.border #6b7d8f1f on background
-        primary: "#F29718", // button.background, focusBorder
-        primaryForeground: "35.5 98.4% 18%", // button.foreground #7E4B01 (L 24.9%): lightness only, for 4.5:1
+        primary: "35 89.3% 32%", // button.background #F29718 (L 52.2%): lightness only, for 4.5:1 as brand text
+        primaryForeground: "35.5 98.4% 97%", // button.foreground #7E4B01 (L 24.9%): lightness only, for 4.5:1 on the darker fill
         destructive: "0 75% 51%", // errorForeground #E65050 (L 60.8%): lightness only, for 4.5:1
         destructiveForeground: "#FCFCFC",
         sidebar: "#F8F9FA", // sideBar.background
@@ -530,7 +535,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#E6E9EF", // mantle
         mutedForeground: "232.8 10.4% 44%", // subtext0 #6C6F85 (L 47.3%): lightness only, for 4.5:1
         border: "#BCC0CC", // surface1
-        primary: "#8839EF", // mauve
+        primary: "266 85% 56%", // mauve #8839EF (L 58%): lightness only, for 4.5:1
         primaryForeground: "#EFF1F5",
         destructive: "347.1 86.7% 43%", // red #D20F39 (L 44.1%): lightness only, for 4.5:1
         destructiveForeground: "#EFF1F5",
@@ -575,7 +580,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#F4F0D9", // bg1
         mutedForeground: "116.3 6.8% 41%", // grey2 #829181 (L 53.7%): lightness only, for 4.5:1
         border: "#E0DCC7", // bg4
-        primary: "67.5 98.8% 23%", // green #8DA101 (L 31.8%): lightness only, for 4.5:1
+        primary: "67.5 98.8% 22%", // green #8DA101 (L 31.8%): lightness only, for 4.5:1
         primaryForeground: "#FDF6E3",
         destructive: "1.1 92.2% 44%", // red #F85552 (L 64.7%): lightness only, for 4.5:1
         destructiveForeground: "#FDF6E3",

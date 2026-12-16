@@ -276,7 +276,30 @@ describe("theme palettes", () => {
         pairs.push([text, surface, `${text} on ${surface}`]);
       }
     }
+    // Brand text: selected tabs and link buttons (--uui-text-brand-secondary),
+    // their hover, and the brand tab pill on the selected-item fill.
+    for (const surface of ["background", "card", "sidebar-accent"] as const) {
+      pairs.push(["primary", surface, `brand text on ${surface}`]);
+    }
+    for (const surface of ["background", "card"] as const) {
+      pairs.push([
+        "brand-text-hover",
+        surface,
+        `brand text hover on ${surface}`,
+      ]);
+    }
+    // Brand badge text (--uui-util-brand-700) on --uui-util-brand-50.
+    pairs.push([
+      variant === "light" ? "primary" : "sidebar-accent-foreground",
+      "sidebar-accent",
+      "brand badge text",
+    ]);
     pairs.push(["primary-foreground", "primary", "text on the brand fill"]);
+    pairs.push([
+      "primary-foreground",
+      "brand-solid-hover",
+      "text on the hovered brand fill",
+    ]);
     pairs.push([
       "destructive-foreground",
       "destructive",
@@ -299,6 +322,11 @@ describe("theme palettes", () => {
       }))
       .filter(({ ratio }) => ratio < 4.5)
       .map(({ label, ratio }) => `${label}: ${ratio.toFixed(2)}`);
+    // Non-text (3:1): the brand badge's close icon (--uui-util-brand-500) on
+    // its hover fill (--uui-util-brand-100).
+    const icon = contrastRatio(p.primary, p["util-brand-100"], p.background);
+    if (icon < 3)
+      failures.push(`brand badge icon on hover: ${icon.toFixed(2)}`);
     // Tooltips: a literal white title on --foreground (light) or --sidebar
     // (dark), with the supporting text in --tooltip-supporting.
     const tooltip = variant === "dark" ? p.sidebar : p.foreground;
