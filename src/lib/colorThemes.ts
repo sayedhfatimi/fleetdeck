@@ -714,6 +714,36 @@ export function themeSnapshot(theme: ColorTheme): string | null {
   return JSON.stringify(snapshot);
 }
 
+/** localStorage keys, shared with the start-up script in index.html. */
+export const MODE_KEY = "fleetdeck:theme";
+export const COLOR_THEME_KEY = "fleetdeck:color-theme";
+export const SNAPSHOT_KEY = "fleetdeck:theme-snapshot";
+
+/** The parts of localStorage that storing a theme touches. */
+export interface ThemeStorage {
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/**
+ * Stores the chosen colour theme. Writes only its own key: the stored mode
+ * is the user's preference and stays as it is, even when the theme has a
+ * single variant and can't honour it.
+ */
+export function storeColorTheme(storage: ThemeStorage, id: ColorThemeId): void {
+  storage.setItem(COLOR_THEME_KEY, id);
+}
+
+/** Saves the snapshot the start-up script applies, or clears it for Valeon. */
+export function storeThemeSnapshot(
+  storage: ThemeStorage,
+  theme: ColorTheme,
+): void {
+  const snapshot = themeSnapshot(theme);
+  if (snapshot) storage.setItem(SNAPSHOT_KEY, snapshot);
+  else storage.removeItem(SNAPSHOT_KEY);
+}
+
 /** Valeon's window background, as `useTheme` and `index.html` paint it. */
 export const VALEON_WINDOW_BACKGROUND: Record<ThemeVariant, string> = {
   dark: "#161D19",

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyThemeToRoot,
   COLOR_THEME_IDS,
+  COLOR_THEME_KEY,
   COLOR_THEMES,
   type ColorTheme,
   type ColorThemeId,
@@ -14,10 +15,14 @@ import {
   hslToRgb,
   isHslTriplet,
   isSingleVariant,
+  MODE_KEY,
   onlyVariantNote,
   particleColour,
   readStoredColorTheme,
   resolveVariant,
+  SNAPSHOT_KEY,
+  storeColorTheme,
+  storeThemeSnapshot,
   THEME_TOKENS,
   type ThemePalette,
   type ThemeToken,
@@ -86,11 +91,9 @@ describe("resolveVariant", () => {
     }
   });
 
-  it("leaves its inputs untouched (a stored dark mode survives a light-only theme)", () => {
+  it("leaves the theme it reads untouched", () => {
     const before = JSON.stringify(LIGHT_ONLY);
-    const mode = "dark" as const;
-    expect(resolveVariant(LIGHT_ONLY, mode, true)).toBe("light");
-    expect(mode).toBe("dark");
+    expect(resolveVariant(LIGHT_ONLY, "dark", true)).toBe("light");
     expect(JSON.stringify(LIGHT_ONLY)).toBe(before);
   });
 });
@@ -410,5 +413,58 @@ describe("particleColour", () => {
     expect(particleColour("", true)).toBe("216, 185, 90");
     expect(particleColour("", false)).toBe("54, 99, 70");
     expect(particleColour("nonsense", false)).toBe("54, 99, 70");
+  });
+});
+
+/** A stand-in for localStorage that records every write. */
+function recordingStorage(initial: Record<string, string> = {}) {
+  const items = new Map(Object.entries(initial));
+  const writes: string[] = [];
+  return {
+    items,
+    writes,
+    setItem(key: string, value: string) {
+      writes.push(`set ${key}`);
+      items.set(key, value);
+    },
+    removeItem(key: string) {
+      writes.push(`remove ${key}`);
+      items.delete(key);
+    },
+  };
+}
+
+describe("theme storage", () => {
+  it("setting a colour theme writes only its own key, never the mode", () => {
+    for (const id of COLOR_THEME_IDS) {
+      const storage = recordingStorage({ [MODE_KEY]: "dark" });
+      storeColorTheme(storage, id);
+      expect(storage.writes).toEqual([`set ${COLOR_THEME_KEY}`]);
+      expect(storage.items.get(COLOR_THEME_KEY)).toBe(id);
+      expect(storage.items.get(MODE_KEY)).toBe("dark");
+    }
+  });
+
+  it("saves the start-up snapshot for a theme, and clears it for Valeon", () => {
+    const storage = recordingStorage({ [MODE_KEY]: "dark" });
+    storeThemeSnapshot(storage, getColorTheme("nord"));
+    expect(storage.items.get(SNAPSHOT_KEY)).toBe(
+      themeSnapshot(getColorTheme("nord")),
+    );
+    storeThemeSnapshot(storage, getColorTheme("valeon"));
+    expect(storage.items.has(SNAPSHOT_KEY)).toBe(false);
+    expect(storage.writes).toEqual([
+      `set ${SNAPSHOT_KEY}`,
+      `remove ${SNAPSHOT_KEY}`,
+    ]);
+    expect(storage.items.get(MODE_KEY)).toBe("dark");
+  });
+
+  it("uses the keys the start-up script reads", () => {
+    expect([MODE_KEY, COLOR_THEME_KEY, SNAPSHOT_KEY]).toEqual([
+      "fleetdeck:theme",
+      "fleetdeck:color-theme",
+      "fleetdeck:theme-snapshot",
+    ]);
   });
 });
