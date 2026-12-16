@@ -74,7 +74,7 @@ bun run tauri:dev
 
 ## Colour themes
 
-Besides FleetDeck's own Valeon theme, **Settings → Appearance & Currency** offers nine popular editor colour themes. Each brings the light and dark variants its project ships; a theme with only one variant ignores the light/dark setting while it's selected. The palettes are mapped onto FleetDeck's interface colours, and a few text colours are lightened or darkened (hue kept) so every variant meets WCAG AA contrast. Credits:
+Besides FleetDeck's own Valeon theme, **Settings → Appearance & Currency** offers nine popular editor colour themes. Each brings the light and dark variants its project ships; a theme with only one variant ignores the light/dark setting while it's selected. The palettes are mapped onto FleetDeck's interface colours, and some text and accent colours are lightened or darkened (hue kept) so every variant of these nine themes meets WCAG AA contrast for text, brand-coloured text included. Credits:
 
 | Theme        | Variants                                        | Source                                                                      | Licence                 |
 | ------------ | ----------------------------------------------- | --------------------------------------------------------------------------- | ----------------------- |
