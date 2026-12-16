@@ -697,14 +697,18 @@ export function onlyVariantNote(theme: ColorTheme): string | null {
 
 /**
  * The right-click menu's "Cycle Theme" item: System → Light → Dark, with the
- * mode as its addon. Under a single-variant theme it is disabled, shows the
- * note in place of the mode, and cycling leaves the mode as it is.
+ * mode as its addon. Under a single-variant theme it is disabled and its
+ * addon says so briefly ("dark only"), short enough to leave the label room
+ * in the narrow menu; cycling leaves the mode as it is.
  */
 export function cycleThemeItem(
   mode: ThemeMode,
-  note: string | null,
+  theme: ColorTheme,
 ): { disabled: boolean; addon: string; next: ThemeMode } {
-  if (note !== null) return { disabled: true, addon: note, next: mode };
+  const variants = variantsOf(theme);
+  if (variants.length === 1) {
+    return { disabled: true, addon: `${variants[0]} only`, next: mode };
+  }
   const next: ThemeMode =
     mode === "system" ? "light" : mode === "light" ? "dark" : "system";
   return { disabled: false, addon: mode, next };

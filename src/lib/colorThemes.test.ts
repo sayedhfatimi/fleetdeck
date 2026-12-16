@@ -485,21 +485,32 @@ describe("theme storage", () => {
 
 describe("cycleThemeItem", () => {
   it("cycles System → Light → Dark and shows the mode", () => {
-    expect(cycleThemeItem("system", null)).toEqual({
-      disabled: false,
-      addon: "system",
-      next: "light",
-    });
-    expect(cycleThemeItem("light", null).next).toBe("dark");
-    expect(cycleThemeItem("dark", null).next).toBe("system");
+    for (const id of ["valeon", "github"] as const) {
+      const theme = getColorTheme(id);
+      expect(cycleThemeItem("system", theme)).toEqual({
+        disabled: false,
+        addon: "system",
+        next: "light",
+      });
+      expect(cycleThemeItem("light", theme).next).toBe("dark");
+      expect(cycleThemeItem("dark", theme).next).toBe("system");
+    }
   });
 
-  it("is disabled with the note in place of the mode for a single-variant theme", () => {
-    const note = onlyVariantNote(getColorTheme("nord"));
-    expect(cycleThemeItem("light", note)).toEqual({
+  it("is disabled with a short addon for a single-variant theme", () => {
+    expect(cycleThemeItem("light", getColorTheme("nord"))).toEqual({
       disabled: true,
-      addon: "Nord has only a dark variant",
+      addon: "dark only",
       next: "light",
     });
+    expect(cycleThemeItem("dark", LIGHT_ONLY)).toEqual({
+      disabled: true,
+      addon: "light only",
+      next: "dark",
+    });
+    // Short enough to leave the "Cycle Theme" label room in the w-60 menu.
+    for (const t of COLOR_THEMES) {
+      expect(cycleThemeItem("system", t).addon.length).toBeLessThanOrEqual(10);
+    }
   });
 });
