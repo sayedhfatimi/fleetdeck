@@ -120,9 +120,9 @@ interface PaletteRoles {
   sidebar: string;
   /**
    * Selected-item fill (selected nav item, focused menu, select and palette
-   * rows). Defaults to the weakest tint of `primary` on `sidebar` that stands
-   * out from the sidebar, cards and popovers as much as Valeon's fill does
-   * (`SELECTED_FILL_CONTRAST`).
+   * rows; the sandbox, update and onboarding bars). Defaults to the weakest
+   * tint of `primary` on `sidebar` that stands out from the sidebar, cards,
+   * popovers and page background by `SELECTED_FILL_BARS`.
    */
   sidebarAccent?: string;
   /** Selected-item text; defaults to `foreground` in light (as Valeon), `primary` in dark. */
@@ -220,29 +220,40 @@ function buildPalette(
 }
 
 /**
- * How far Valeon's selected-item fill (`--sidebar-accent`) stands out: its
- * smallest contrast ratio against `--sidebar`, `--popover` and `--card` in
- * uui-theme.css (light: on the sidebar; dark: on cards and popovers).
- * `themeCss.test.ts` checks these against the stylesheet.
+ * How far the selected-item fill (`--sidebar-accent`) must stand out, as a
+ * contrast ratio, on each surface it sits on: the sidebar (selected nav
+ * item), cards and popovers (focused menu, select and palette rows) and the
+ * page background (sandbox, update and onboarding bars).
+ *
+ * Dark: Valeon dark's own ratio on each surface. Light: Valeon light's
+ * smallest ratio across them (on the sidebar), for every surface; matching
+ * Valeon light surface by surface would push brand text on the fill below
+ * 4.5:1. `themeCss.test.ts` checks these against uui-theme.css.
  */
-export const SELECTED_FILL_CONTRAST: Record<ThemeVariant, number> = {
-  light: 1.1183,
-  dark: 1.0508,
+export const SELECTED_FILL_BARS: Record<
+  ThemeVariant,
+  Record<"sidebar" | "card" | "background", number>
+> = {
+  light: { sidebar: 1.1183, card: 1.1183, background: 1.1183 },
+  dark: { sidebar: 1.2092, card: 1.0508, background: 1.1486 },
 };
 
-/** The weakest tint of primary on the sidebar that meets the bar above. */
+/** The weakest tint of primary on the sidebar that meets the bars above. */
 function selectedFill(
   variant: ThemeVariant,
-  c: { sidebar: string; card: string; primary: string },
+  c: { sidebar: string; card: string; background: string; primary: string },
 ): string {
+  const bars = SELECTED_FILL_BARS[variant];
   let fill = c.sidebar;
   for (let step = 8; step <= 60; step++) {
     fill = mix(c.sidebar, c.primary, step / 100);
-    const weakest = Math.min(
-      contrastRatio(fill, c.sidebar),
-      contrastRatio(fill, c.card),
-    );
-    if (weakest >= SELECTED_FILL_CONTRAST[variant]) return fill;
+    if (
+      contrastRatio(fill, c.sidebar) >= bars.sidebar &&
+      contrastRatio(fill, c.card) >= bars.card &&
+      contrastRatio(fill, c.background) >= bars.background
+    ) {
+      return fill;
+    }
   }
   return fill;
 }
@@ -488,13 +499,11 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#073642", // base02
         mutedForeground: "194.5 14.1% 59%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
         border: mix("#073642", "#586E75", 0.3), // base02 toward base01
-        primary: "204.8 69.4% 58%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
+        primary: "204.8 69.4% 65%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
         primaryForeground: "#002B36",
         destructive: "1 71.2% 69%", // red #DC322F (L 52.4%): lightness only, for 4.5:1
         destructiveForeground: "#002B36",
         sidebar: "#073642", // base02
-        sidebarAccent: "#002B36", // base03: the tint of base02 left blue text below AA
-        sidebarAccentForeground: "#93A1A1", // base1
         charts: ["#268BD2", "#859900", "#B58900", "#D33682", "#2AA198"],
         ...STATUS_DARK,
       }),

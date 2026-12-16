@@ -1,11 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  contrastRatio,
-  SELECTED_FILL_CONTRAST,
-  THEME_TOKENS,
-} from "./colorThemes";
+import { contrastRatio, SELECTED_FILL_BARS, THEME_TOKENS } from "./colorThemes";
 import VALEON_0_1_2 from "./themeCss.valeon-0.1.2.json";
 
 /**
@@ -95,21 +91,40 @@ describe("Valeon stylesheet", () => {
 });
 
 describe("Valeon's selected-item fill", () => {
-  // --sidebar-accent is the selected nav item (on --sidebar) and the focused
-  // row in menus, selects and the palette (on --popover, and --card around
-  // them). Colour themes must make it stand out at least as much as Valeon's
-  // smallest ratio for those pairs: light 1.1183 (on --sidebar), dark 1.0508
-  // (on --card and --popover).
-  it.each([
-    ["light", ROOT],
-    ["dark", DARK_CASCADE],
-  ] as const)("records Valeon's smallest ratio in %s", (variant, decls) => {
-    const ratios = (["sidebar", "popover", "card"] as const).map((surface) =>
-      contrastRatio(
-        decls["--sidebar-accent"] ?? "",
-        decls[`--${surface}`] ?? "",
+  // --sidebar-accent is the selected nav item (on --sidebar), the focused row
+  // in menus, selects and the palette (on --popover, with --card around
+  // them), and the sandbox, update and onboarding bars (on --background).
+  // Dark themes must make it stand out as much as Valeon dark does on each
+  // surface: sidebar 1.2092, card and popover 1.0508, background 1.1486.
+  // Light themes are held to Valeon light's smallest ratio across those
+  // surfaces, 1.1183 (on the sidebar): matching every surface would push
+  // brand text on the fill below 4.5:1.
+  const ratioOn = (decls: Record<string, string>, surface: string) =>
+    contrastRatio(decls["--sidebar-accent"] ?? "", decls[`--${surface}`] ?? "");
+
+  it("records Valeon dark's ratio on each surface", () => {
+    expect(SELECTED_FILL_BARS.dark.sidebar).toBeCloseTo(
+      ratioOn(DARK_CASCADE, "sidebar"),
+      4,
+    );
+    expect(SELECTED_FILL_BARS.dark.card).toBeCloseTo(
+      Math.min(ratioOn(DARK_CASCADE, "card"), ratioOn(DARK_CASCADE, "popover")),
+      4,
+    );
+    expect(SELECTED_FILL_BARS.dark.background).toBeCloseTo(
+      ratioOn(DARK_CASCADE, "background"),
+      4,
+    );
+  });
+
+  it("records Valeon light's smallest ratio, for every surface", () => {
+    const smallest = Math.min(
+      ...["sidebar", "popover", "card", "background"].map((s) =>
+        ratioOn(ROOT, s),
       ),
     );
-    expect(Math.min(...ratios)).toBeCloseTo(SELECTED_FILL_CONTRAST[variant], 4);
+    for (const surface of ["sidebar", "card", "background"] as const) {
+      expect(SELECTED_FILL_BARS.light[surface]).toBeCloseTo(smallest, 4);
+    }
   });
 });

@@ -21,7 +21,7 @@ import {
   particleColour,
   readStoredColorTheme,
   resolveVariant,
-  SELECTED_FILL_CONTRAST,
+  SELECTED_FILL_BARS,
   SNAPSHOT_KEY,
   storeColorTheme,
   storeThemeSnapshot,
@@ -255,11 +255,17 @@ describe("theme palettes", () => {
   it.each(cases)(
     "$name makes the selected-item fill stand out as much as Valeon's",
     ({ variant, p }) => {
-      for (const surface of ["sidebar", "popover", "card"] as const) {
+      const bars = SELECTED_FILL_BARS[variant];
+      for (const [surface, bar] of [
+        ["sidebar", bars.sidebar],
+        ["card", bars.card],
+        ["popover", bars.card],
+        ["background", bars.background],
+      ] as const) {
         expect(
           contrastRatio(p["sidebar-accent"], p[surface]),
           `fill on ${surface}`,
-        ).toBeGreaterThanOrEqual(SELECTED_FILL_CONTRAST[variant]);
+        ).toBeGreaterThanOrEqual(bar);
       }
     },
   );
