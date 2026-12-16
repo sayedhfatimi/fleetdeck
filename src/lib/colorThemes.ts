@@ -118,7 +118,12 @@ interface PaletteRoles {
   destructive: string;
   destructiveForeground: string;
   sidebar: string;
-  /** Selected-item fill; defaults to a tint of `primary` on `sidebar`. */
+  /**
+   * Selected-item fill (selected nav item, focused menu, select and palette
+   * rows). Defaults to the weakest tint of `primary` on `sidebar` that stands
+   * out from the sidebar, cards and popovers as much as Valeon's fill does
+   * (`SELECTED_FILL_CONTRAST`).
+   */
   sidebarAccent?: string;
   /** Selected-item text; defaults to `foreground` in light (as Valeon), `primary` in dark. */
   sidebarAccentForeground?: string;
@@ -194,12 +199,7 @@ function buildPalette(
     "chart-5": charts[4] ?? c.primary,
     sidebar: c.sidebar,
     "sidebar-foreground": c.foreground,
-    "sidebar-accent":
-      c.sidebarAccent ??
-      // Light: a faint tint of the background, so brand text on it keeps AA.
-      (dark
-        ? mix(c.sidebar, c.primary, 0.14)
-        : mix(c.background, c.primary, 0.08)),
+    "sidebar-accent": c.sidebarAccent ?? selectedFill(variant, c),
     "sidebar-accent-foreground":
       c.sidebarAccentForeground ?? (dark ? c.primary : c.foreground),
     "sidebar-border": c.border,
@@ -217,6 +217,34 @@ function buildPalette(
     windowBackground: hslToHex(c.background),
     particleRgb: hslToRgb(c.primary).join(", "),
   };
+}
+
+/**
+ * How far Valeon's selected-item fill (`--sidebar-accent`) stands out: its
+ * smallest contrast ratio against `--sidebar`, `--popover` and `--card` in
+ * uui-theme.css (light: on the sidebar; dark: on cards and popovers).
+ * `themeCss.test.ts` checks these against the stylesheet.
+ */
+export const SELECTED_FILL_CONTRAST: Record<ThemeVariant, number> = {
+  light: 1.1183,
+  dark: 1.0508,
+};
+
+/** The weakest tint of primary on the sidebar that meets the bar above. */
+function selectedFill(
+  variant: ThemeVariant,
+  c: { sidebar: string; card: string; primary: string },
+): string {
+  let fill = c.sidebar;
+  for (let step = 8; step <= 60; step++) {
+    fill = mix(c.sidebar, c.primary, step / 100);
+    const weakest = Math.min(
+      contrastRatio(fill, c.sidebar),
+      contrastRatio(fill, c.card),
+    );
+    if (weakest >= SELECTED_FILL_CONTRAST[variant]) return fill;
+  }
+  return fill;
 }
 
 /** FleetDeck's CVD-tested status colours (uui-theme.css), the starting point. */
@@ -324,7 +352,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#F2E5BC", // light0_soft
         mutedForeground: "30 12.1% 42%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
         border: "#D5C4A1", // light2
-        primary: "#AF3A03", // faded_orange
+        primary: "19.2 96.6% 34%", // faded_orange #AF3A03 (L 34.9%): lightness only, for 4.5:1
         primaryForeground: "#FBF1C7",
         destructive: "#9D0006", // faded_red
         destructiveForeground: "#FBF1C7",
@@ -398,7 +426,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#F6F8FA", // sideBar.background
         mutedForeground: "#59636E", // descriptionForeground
         border: "#D1D9E0", // panel.border
-        primary: "#0969DA", // focusBorder, textLink.foreground
+        primary: "212.4 92.1% 43%", // focusBorder, textLink.foreground #0969DA (L 44.5%): lightness only, for 4.5:1
         primaryForeground: "#FFFFFF",
         destructive: "#D1242F", // errorForeground
         destructiveForeground: "#FFFFFF",
@@ -437,13 +465,13 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#FDF6E3", // base3
         card: "#FDF6E3", // base3
-        foreground: "196 12.9% 37%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
+        foreground: "196 12.9% 36%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
         secondary: "#EEE8D5", // base2
         secondaryForeground: "#586E75", // base01
         muted: "#EEE8D5", // base2
         mutedForeground: "180 6.9% 42%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
         border: mix("#EEE8D5", "#93A1A1", 0.3), // base2 toward base1
-        primary: "204.8 69.4% 38%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
+        primary: "204.8 69.4% 35%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
         primaryForeground: "#FDF6E3",
         destructive: "1 71.2% 50%", // red #DC322F (L 52.4%): lightness only, for 4.5:1
         destructiveForeground: "#FDF6E3",
@@ -491,7 +519,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#F8F9FA", // sideBar.background
         mutedForeground: "214.3 12.8% 46%", // descriptionForeground #021a3c7a on background #8490A0 (L 57.3%): lightness only, for 4.5:1
         border: "#EAEDEF", // panel.border #6b7d8f1f on background
-        primary: "35 89.3% 32%", // button.background #F29718 (L 52.2%): lightness only, for 4.5:1 as brand text
+        primary: "35 89.3% 31%", // button.background #F29718 (L 52.2%): lightness only, for 4.5:1 as brand text
         primaryForeground: "35.5 98.4% 97%", // button.foreground #7E4B01 (L 24.9%): lightness only, for 4.5:1 on the darker fill
         destructive: "0 75% 51%", // errorForeground #E65050 (L 60.8%): lightness only, for 4.5:1
         destructiveForeground: "#FCFCFC",
@@ -535,7 +563,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         muted: "#E6E9EF", // mantle
         mutedForeground: "232.8 10.4% 44%", // subtext0 #6C6F85 (L 47.3%): lightness only, for 4.5:1
         border: "#BCC0CC", // surface1
-        primary: "266 85% 56%", // mauve #8839EF (L 58%): lightness only, for 4.5:1
+        primary: "266 85% 51%", // mauve #8839EF (L 58%): lightness only, for 4.5:1
         primaryForeground: "#EFF1F5",
         destructive: "347.1 86.7% 43%", // red #D20F39 (L 44.1%): lightness only, for 4.5:1
         destructiveForeground: "#EFF1F5",
@@ -574,18 +602,17 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#FDF6E3", // bg0
         card: "#F4F0D9", // bg1
-        foreground: "#5C6A72", // fg
+        foreground: "201.8 10.7% 38%", // fg #5C6A72 (L 40.4%): lightness only, for 4.5:1
         secondary: "#EFEBD4", // bg2
         secondaryForeground: "#5C6A72",
         muted: "#F4F0D9", // bg1
         mutedForeground: "116.3 6.8% 41%", // grey2 #829181 (L 53.7%): lightness only, for 4.5:1
         border: "#E0DCC7", // bg4
-        primary: "67.5 98.8% 22%", // green #8DA101 (L 31.8%): lightness only, for 4.5:1
+        primary: "67.5 98.8% 20%", // green #8DA101 (L 31.8%): lightness only, for 4.5:1
         primaryForeground: "#FDF6E3",
         destructive: "1.1 92.2% 44%", // red #F85552 (L 64.7%): lightness only, for 4.5:1
         destructiveForeground: "#FDF6E3",
         sidebar: "#EFEBD4", // bg_dim
-        sidebarAccent: "#F0F1D2", // bg_green
         charts: ["#8DA101", "#3A94C5", "#DFA000", "#DF69BA", "#35A77C"],
         ...STATUS_LIGHT,
         statusRunning: "123 46% 33%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1

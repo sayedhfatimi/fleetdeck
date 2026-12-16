@@ -21,6 +21,7 @@ import {
   particleColour,
   readStoredColorTheme,
   resolveVariant,
+  SELECTED_FILL_CONTRAST,
   SNAPSHOT_KEY,
   storeColorTheme,
   storeThemeSnapshot,
@@ -249,6 +250,18 @@ describe("theme palettes", () => {
       const p = t.variants[variant];
       return p ? [{ name: `${t.name} ${variant}`, variant, p }] : [];
     }),
+  );
+
+  it.each(cases)(
+    "$name makes the selected-item fill stand out as much as Valeon's",
+    ({ variant, p }) => {
+      for (const surface of ["sidebar", "popover", "card"] as const) {
+        expect(
+          contrastRatio(p["sidebar-accent"], p[surface]),
+          `fill on ${surface}`,
+        ).toBeGreaterThanOrEqual(SELECTED_FILL_CONTRAST[variant]);
+      }
+    },
   );
 
   it.each(cases)("$name sets every token, well-formed", ({ p }) => {
