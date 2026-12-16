@@ -1,10 +1,31 @@
 import { COLOR_THEMES, type ColorThemeId } from "./colorThemes";
 
-/** The command Enter runs: the first match that isn't disabled. */
-export function firstRunnable<T extends { disabled?: boolean }>(
-  commands: readonly T[],
+/**
+ * The command Enter runs: the first visible one, or none when that one is
+ * disabled (Enter never skips ahead to a command further down the list).
+ */
+export function commandForEnter<T extends { disabled?: boolean }>(
+  visible: readonly T[],
 ): T | undefined {
-  return commands.find((command) => !command.disabled);
+  const first = visible[0];
+  return first && !first.disabled ? first : undefined;
+}
+
+/**
+ * Commands matching the query by label, group or hint. A `note` (shown in
+ * place of the hint, such as why a command is disabled) is not searched.
+ */
+export function filterCommands<
+  T extends { label: string; group: string; hint?: string },
+>(commands: readonly T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...commands];
+  return commands.filter(
+    (c) =>
+      c.label.toLowerCase().includes(q) ||
+      c.group.toLowerCase().includes(q) ||
+      (c.hint?.toLowerCase().includes(q) ?? false),
+  );
 }
 
 /** One palette action per colour theme ("Colour theme: Nord", …). */
