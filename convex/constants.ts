@@ -1,4 +1,27 @@
 import type { ProviderName } from "@sayedhfatimi/convex-fleet";
+import { v } from "convex/values";
+
+/**
+ * Colour themes the user can pick (Settings → Appearance). The one list both
+ * the Convex validator and the frontend registry (`src/lib/colorThemes.ts`)
+ * are built from. "valeon" is the default and means the stylesheet as is.
+ */
+export const COLOR_THEME_IDS = [
+  "valeon",
+  "dracula",
+  "nord",
+  "gruvbox",
+  "one-dark-pro",
+  "github",
+  "solarized",
+  "ayu",
+  "catppuccin",
+  "everforest",
+] as const;
+
+export const vColorThemeId = v.union(
+  ...COLOR_THEME_IDS.map((id) => v.literal(id)),
+);
 
 export const MVP_PROVIDERS: readonly {
   id: ProviderName;
