@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Colour themes: besides FleetDeck's own Valeon theme, Settings → Appearance & Currency offers Dracula, Nord, Gruvbox, One Dark Pro, GitHub, Solarized, Ayu, Catppuccin and Everforest, each with a colour swatch, and the command palette lists them as "Colour theme: <name>". The choice is kept across restarts and the app opens in it with no flash of other colours. The System / Light / Dark controls switch between the theme's own light and dark variants; Nord and One Dark Pro ship only a dark variant, so while one of them is selected those controls are disabled with a note saying why. Every variant meets WCAG AA contrast for text, and server status colours keep their colour-blind-safe hues. The README credits each theme's source and licence.
+
 ## 0.1.2 — 2026-12-14
 
 ### Fixed
