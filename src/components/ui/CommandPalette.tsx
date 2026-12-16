@@ -35,8 +35,15 @@ import {
   colorThemeCommands,
   commandForEnter,
   filterCommands,
+  modeCommands,
 } from "@/lib/commandPalette";
 import { availableActions } from "@/lib/resourceActions";
+
+const MODE_ICONS: Record<ThemeMode, ReactNode> = {
+  system: <Monitor01 className="size-4" />,
+  light: <Sun className="size-4" />,
+  dark: <Moon01 className="size-4" />,
+};
 
 type PaletteCommand = {
   id: string;
@@ -186,33 +193,12 @@ export function CommandPalette({
         icon: <Settings01 className="size-4" />,
         run: () => onNavigate("settings"),
       },
-      {
-        id: "theme-system",
-        label: "Theme: Follow OS System",
-        group: "Theme",
-        note: singleVariantNote ?? undefined,
-        disabled: singleVariantNote !== null,
-        icon: <Monitor01 className="size-4" />,
-        run: () => onThemeChange("system"),
-      },
-      {
-        id: "theme-light",
-        label: "Theme: Light Mode",
-        group: "Theme",
-        note: singleVariantNote ?? undefined,
-        disabled: singleVariantNote !== null,
-        icon: <Sun className="size-4" />,
-        run: () => onThemeChange("light"),
-      },
-      {
-        id: "theme-dark",
-        label: "Theme: Dark Mode",
-        group: "Theme",
-        note: singleVariantNote ?? undefined,
-        disabled: singleVariantNote !== null,
-        icon: <Moon01 className="size-4" />,
-        run: () => onThemeChange("dark"),
-      },
+      ...modeCommands(singleVariantNote).map(({ mode, ...command }) => ({
+        ...command,
+        group: "Theme" as const,
+        icon: MODE_ICONS[mode],
+        run: () => onThemeChange(mode),
+      })),
       ...colorThemeCommands(colorTheme).map(({ id, label, hint, themeId }) => ({
         id,
         label,
