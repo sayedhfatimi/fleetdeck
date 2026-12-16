@@ -93,6 +93,8 @@ export type SelectOption = {
   /** Optional concise label shown inside the closed trigger button while `label` appears in the open dropdown. */
   triggerLabel?: string;
   disabled?: boolean;
+  /** Optional element drawn before the label, in the list and the trigger (e.g. a colour swatch). */
+  leading?: ReactNode;
 };
 
 const EMPTY_SENTINEL = "__FLEETDECK_EMPTY__";
@@ -198,11 +200,16 @@ export function Select({
       >
         <span
           className={cn(
-            "min-w-0 flex-1 truncate",
+            "flex min-w-0 flex-1 items-center gap-2",
             !selectedOption && "text-muted-foreground",
           )}
         >
-          {selectedOption?.triggerLabel ?? selectedOption?.label ?? placeholder}
+          {selectedOption?.leading}
+          <span className="truncate">
+            {selectedOption?.triggerLabel ??
+              selectedOption?.label ??
+              placeholder}
+          </span>
         </span>
         <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[open]:rotate-180" />
       </AriaButton>
@@ -231,7 +238,10 @@ export function Select({
               >
                 {({ isSelected }) => (
                   <>
-                    <span className="leading-snug">{opt.label}</span>
+                    <span className="flex min-w-0 items-center gap-2 leading-snug">
+                      {opt.leading}
+                      {opt.label}
+                    </span>
                     {isSelected && (
                       <Check className="size-4 shrink-0 text-fg-brand-primary" />
                     )}

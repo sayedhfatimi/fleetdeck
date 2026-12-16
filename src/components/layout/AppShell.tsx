@@ -72,6 +72,8 @@ type AppShellProps = {
   onSelect: (section: NavSection) => void;
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
+  /** Set while the colour theme has one variant: the mode controls are disabled. */
+  singleVariantNote: string | null;
   sandboxMode: boolean;
   lastReconciledAt?: number;
   runningCount: number;
@@ -94,6 +96,7 @@ export function AppShell({
   onSelect,
   themeMode,
   onThemeChange,
+  singleVariantNote,
   sandboxMode,
   lastReconciledAt,
   runningCount,
@@ -304,6 +307,7 @@ export function AppShell({
           <ButtonGroup
             size="sm"
             aria-label="Theme preference"
+            isDisabled={singleVariantNote !== null}
             disallowEmptySelection
             selectedKeys={[themeMode]}
             onSelectionChange={(keys) => {
@@ -331,6 +335,11 @@ export function AppShell({
               </ButtonGroupItem>
             ))}
           </ButtonGroup>
+          {singleVariantNote && (
+            <p className="-mt-1.5 text-center text-[11px] text-muted-foreground">
+              {singleVariantNote}
+            </p>
+          )}
         </div>
       </aside>
 
@@ -447,6 +456,7 @@ export function AppShell({
 
         <Dropdown.Item
           id="theme-cycle"
+          isDisabled={singleVariantNote !== null}
           icon={
             themeMode === "dark"
               ? Moon01

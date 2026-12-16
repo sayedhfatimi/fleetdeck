@@ -26,6 +26,7 @@ import { CredentialStatusProvider } from "@/hooks/useCredentialStatus";
 import { useFleetNotifications } from "@/hooks/useFleetNotifications";
 import { type Navigation, NavigationContext } from "@/hooks/useNavigation";
 import { useTheme } from "@/hooks/useTheme";
+import type { ColorThemeId } from "@/lib/colorThemes";
 import { formatMultiCurrencyTotals, parseFxRates } from "@/lib/currency";
 import { type ActivityRoute, DEFAULT_ACTIVITY_ROUTE } from "@/lib/navigation";
 import { notifyDesktop } from "@/lib/notifications";
@@ -52,7 +53,14 @@ function ConnectedWorkspace({
 }: {
   backendConfig: BackendConfig;
 }) {
-  const { mode, isDark, setMode } = useTheme();
+  const {
+    mode,
+    isDark,
+    setMode,
+    colorTheme,
+    setColorTheme,
+    singleVariantNote,
+  } = useTheme();
   useFleetNotifications();
   const [section, setSection] = useState<NavSection>("dashboard");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("providers");
@@ -212,6 +220,15 @@ function ConnectedWorkspace({
     return () => unlisten?.();
   }, []);
 
+  /** From the command palette; Settings writes Convex itself. */
+  const changeColorTheme = useCallback(
+    (id: ColorThemeId) => {
+      setColorTheme(id);
+      void updateDeckSettings({ colorTheme: id });
+    },
+    [setColorTheme, updateDeckSettings],
+  );
+
   const handleInstallUpdate = useCallback(async () => {
     setInstallingUpdate(true);
     try {
@@ -256,12 +273,16 @@ function ConnectedWorkspace({
           onReconcile={() => void handleReconcile("manual")}
           onSyncCatalog={() => void syncCatalogNow()}
           onThemeChange={setMode}
+          colorTheme={colorTheme}
+          onColorThemeChange={changeColorTheme}
+          singleVariantNote={singleVariantNote}
         />
         <AppShell
           active={section}
           onSelect={goTo}
           themeMode={mode}
           onThemeChange={setMode}
+          singleVariantNote={singleVariantNote}
           sandboxMode={settings?.sandboxMode ?? false}
           lastReconciledAt={settings?.lastReconciledAt}
           runningCount={burnRate?.runningServers ?? 0}
@@ -321,6 +342,9 @@ function ConnectedWorkspace({
             <SettingsPage
               themeMode={mode}
               onThemeChange={setMode}
+              colorTheme={colorTheme}
+              onColorThemeChange={setColorTheme}
+              singleVariantNote={singleVariantNote}
               backendConfig={backendConfig}
               initialTab={settingsTab}
             />
