@@ -51,6 +51,15 @@
     --status-stopped: var(--muted-foreground);
     --status-error: var(--destructive);
 
+    /* Hover, tooltip and brand-utility colours (themes override these) */
+    --brand-solid-hover: 145 54% 14%;
+    --destructive-solid-hover: 0 72% 45%;
+    --brand-text-hover: 145 54% 16%;
+    --destructive-text-hover: 0 72% 42%;
+    --tooltip-supporting: 145 14% 78%;
+    --util-brand-100: 145 28% 82%;
+    --util-brand-200: 145 24% 74%;
+
     /* Untitled UI React semantic colour variables (Light) */
     --uui-bg-primary: hsl(var(--card));
     --uui-bg-primary-hover: hsl(var(--secondary));
@@ -62,10 +71,10 @@
     --uui-bg-brand-primary: hsl(var(--sidebar-accent));
     --uui-bg-brand-secondary: hsl(var(--sidebar-accent));
     --uui-bg-brand-solid: hsl(var(--primary));
-    --uui-bg-brand-solid-hover: hsl(145 54% 14%);
+    --uui-bg-brand-solid-hover: hsl(var(--brand-solid-hover));
     --uui-bg-error-primary: hsl(var(--destructive) / 0.1);
     --uui-bg-error-solid: hsl(var(--destructive));
-    --uui-bg-error-solid-hover: hsl(0 72% 45%);
+    --uui-bg-error-solid-hover: hsl(var(--destructive-solid-hover));
     --uui-bg-warning-primary: hsl(var(--status-pending) / 0.12);
     --uui-bg-success-primary: hsl(var(--status-running) / 0.12);
 
@@ -79,9 +88,9 @@
     --uui-text-primary-on-brand: hsl(var(--primary-foreground));
     --uui-text-brand-primary: hsl(var(--sidebar-accent-foreground));
     --uui-text-brand-secondary: hsl(var(--primary));
-    --uui-text-brand-secondary-hover: hsl(145 54% 16%);
+    --uui-text-brand-secondary-hover: hsl(var(--brand-text-hover));
     --uui-text-error-primary: hsl(var(--destructive));
-    --uui-text-error-primary-hover: hsl(0 72% 42%);
+    --uui-text-error-primary-hover: hsl(var(--destructive-text-hover));
     --uui-text-success-primary: hsl(var(--status-running));
     --uui-text-warning-primary: hsl(var(--status-pending));
 
@@ -103,7 +112,7 @@
     --uui-fg-error-primary: hsl(var(--destructive));
     --uui-fg-error-secondary: hsl(var(--destructive));
     --uui-focus-ring: hsl(var(--ring));
-    --uui-tooltip-supporting: hsl(145 14% 78%);
+    --uui-tooltip-supporting: hsl(var(--tooltip-supporting));
 
     /* Utility palette tokens for official Untitled UI badges & featured icons (Light) */
     --uui-util-neutral-50: hsl(var(--muted));
@@ -113,8 +122,8 @@
     --uui-util-neutral-500: hsl(var(--muted-foreground));
     --uui-util-neutral-700: hsl(var(--secondary-foreground));
     --uui-util-brand-50: hsl(var(--sidebar-accent));
-    --uui-util-brand-100: hsl(145 28% 82%);
-    --uui-util-brand-200: hsl(145 24% 74%);
+    --uui-util-brand-100: hsl(var(--util-brand-100));
+    --uui-util-brand-200: hsl(var(--util-brand-200));
     --uui-util-brand-400: hsl(var(--ring));
     --uui-util-brand-500: hsl(var(--primary));
     --uui-util-brand-700: hsl(var(--primary));
@@ -178,6 +187,15 @@
     --status-stopped: var(--muted-foreground);
     --status-error: var(--destructive);
 
+    /* Hover, tooltip and brand-utility colours (themes override these) */
+    --brand-solid-hover: 45 62% 66%;
+    --destructive-solid-hover: 0 62% 64%;
+    --brand-text-hover: 45 62% 72%;
+    --destructive-text-hover: 0 62% 68%;
+    --tooltip-supporting: 145 10% 72%;
+    --util-brand-100: 145 16% 19%;
+    --util-brand-200: 45 62% 60% / 0.32;
+
     /* Untitled UI React semantic colour variables (Dark) */
     --uui-bg-primary: hsl(var(--card));
     --uui-bg-primary-hover: hsl(var(--secondary));
@@ -189,10 +207,10 @@
     --uui-bg-brand-primary: hsl(var(--sidebar-accent));
     --uui-bg-brand-secondary: hsl(var(--sidebar-accent));
     --uui-bg-brand-solid: hsl(var(--primary));
-    --uui-bg-brand-solid-hover: hsl(45 62% 66%);
+    --uui-bg-brand-solid-hover: hsl(var(--brand-solid-hover));
     --uui-bg-error-primary: hsl(var(--destructive) / 0.14);
     --uui-bg-error-solid: hsl(var(--destructive));
-    --uui-bg-error-solid-hover: hsl(0 62% 64%);
+    --uui-bg-error-solid-hover: hsl(var(--destructive-solid-hover));
     --uui-bg-warning-primary: hsl(var(--status-pending) / 0.14);
     --uui-bg-success-primary: hsl(var(--status-running) / 0.14);
 
@@ -206,9 +224,9 @@
     --uui-text-primary-on-brand: hsl(var(--primary-foreground));
     --uui-text-brand-primary: hsl(var(--sidebar-accent-foreground));
     --uui-text-brand-secondary: hsl(var(--primary));
-    --uui-text-brand-secondary-hover: hsl(45 62% 72%);
+    --uui-text-brand-secondary-hover: hsl(var(--brand-text-hover));
     --uui-text-error-primary: hsl(var(--destructive));
-    --uui-text-error-primary-hover: hsl(0 62% 68%);
+    --uui-text-error-primary-hover: hsl(var(--destructive-text-hover));
     --uui-text-success-primary: hsl(var(--status-running));
     --uui-text-warning-primary: hsl(var(--status-pending));
 
@@ -230,7 +248,7 @@
     --uui-fg-error-primary: hsl(var(--destructive));
     --uui-fg-error-secondary: hsl(var(--destructive));
     --uui-focus-ring: hsl(var(--ring));
-    --uui-tooltip-supporting: hsl(145 10% 72%);
+    --uui-tooltip-supporting: hsl(var(--tooltip-supporting));
 
     /* Utility palette tokens for official Untitled UI badges & featured icons (Dark) */
     --uui-util-neutral-50: hsl(var(--muted));
@@ -240,8 +258,8 @@
     --uui-util-neutral-500: hsl(var(--muted-foreground));
     --uui-util-neutral-700: hsl(var(--secondary-foreground));
     --uui-util-brand-50: hsl(var(--sidebar-accent));
-    --uui-util-brand-100: hsl(145 16% 19%);
-    --uui-util-brand-200: hsl(45 62% 60% / 0.32);
+    --uui-util-brand-100: hsl(var(--util-brand-100));
+    --uui-util-brand-200: hsl(var(--util-brand-200));
     --uui-util-brand-400: hsl(var(--ring));
     --uui-util-brand-500: hsl(var(--primary));
     --uui-util-brand-700: hsl(var(--sidebar-accent-foreground));
