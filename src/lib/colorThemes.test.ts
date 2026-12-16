@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyThemeToRoot,
   COLOR_THEME_IDS,
   COLOR_THEMES,
   type ColorTheme,
@@ -14,6 +15,7 @@ import {
   isHslTriplet,
   isSingleVariant,
   onlyVariantNote,
+  particleColour,
   readStoredColorTheme,
   resolveVariant,
   THEME_TOKENS,
@@ -308,5 +310,77 @@ describe("theme palettes", () => {
       if (ratio < 4.5) failures.push(`${label}: ${ratio.toFixed(2)}`);
     }
     expect(failures).toEqual([]);
+  });
+});
+
+/** A stand-in for `document.documentElement`, enough for applyThemeToRoot. */
+function fakeRoot(initial: Record<string, string> = {}) {
+  const props = new Map(Object.entries(initial));
+  const classes = new Set<string>();
+  return {
+    props,
+    classes,
+    classList: {
+      toggle(name: string, force: boolean) {
+        if (force) classes.add(name);
+        else classes.delete(name);
+        return force;
+      },
+    },
+    style: {
+      backgroundColor: "",
+      get length() {
+        return props.size;
+      },
+      item(i: number) {
+        return [...props.keys()][i] ?? "";
+      },
+      setProperty(name: string, value: string) {
+        props.set(name, value);
+      },
+      removeProperty(name: string) {
+        props.delete(name);
+        return "";
+      },
+    },
+  };
+}
+
+describe("applyThemeToRoot", () => {
+  const nord = getColorTheme("nord");
+  const github = getColorTheme("github");
+
+  it("sets the variant's classes, variables and background", () => {
+    const root = fakeRoot();
+    applyThemeToRoot(root, github, "dark");
+    expect([...root.classes].sort()).toEqual(["dark", "dark-mode"]);
+    expect(Object.fromEntries(root.props)).toEqual(cssVarsFor(github, "dark"));
+    expect(root.style.backgroundColor).toBe(
+      github.variants.dark?.windowBackground,
+    );
+    applyThemeToRoot(root, github, "light");
+    expect([...root.classes]).toEqual([]);
+    expect(Object.fromEntries(root.props)).toEqual(cssVarsFor(github, "light"));
+  });
+
+  it("clears every inline custom property, including the start-up script's, for Valeon", () => {
+    const root = fakeRoot({ "--background": "1 1% 1%", "--stale": "x" });
+    applyThemeToRoot(root, nord, "dark");
+    expect(root.props.has("--stale")).toBe(false);
+    applyThemeToRoot(root, getColorTheme("valeon"), "dark");
+    expect(root.props.size).toBe(0);
+    expect(root.style.backgroundColor).toBe("#161D19");
+    applyThemeToRoot(root, getColorTheme("valeon"), "light");
+    expect(root.style.backgroundColor).toBe("#F2F8F4");
+    expect([...root.classes]).toEqual([]);
+  });
+});
+
+describe("particleColour", () => {
+  it("uses the theme's colour when set, else Valeon's", () => {
+    expect(particleColour(" 136, 192, 208 ", true)).toBe("136, 192, 208");
+    expect(particleColour("", true)).toBe("216, 185, 90");
+    expect(particleColour("", false)).toBe("54, 99, 70");
+    expect(particleColour("nonsense", false)).toBe("54, 99, 70");
   });
 });

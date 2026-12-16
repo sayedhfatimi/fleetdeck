@@ -709,6 +709,61 @@ export function themeSnapshot(theme: ColorTheme): string | null {
   return JSON.stringify(snapshot);
 }
 
+/** Valeon's window background, as `useTheme` and `index.html` paint it. */
+export const VALEON_WINDOW_BACKGROUND: Record<ThemeVariant, string> = {
+  dark: "#161D19",
+  light: "#F2F8F4",
+};
+
+/** The parts of `document.documentElement` that applying a theme touches. */
+export interface ThemeRoot {
+  classList: { toggle(name: string, force: boolean): unknown };
+  style: {
+    backgroundColor: string;
+    readonly length: number;
+    item(index: number): string;
+    setProperty(name: string, value: string): void;
+    removeProperty(name: string): unknown;
+  };
+}
+
+/**
+ * Applies a theme variant to `<html>`: the dark classes, the palette as
+ * inline custom properties (which win over `:root` and `.dark`), and the
+ * background. Every inline custom property is removed first, including the
+ * ones the start-up script set, so switching back to Valeon leaves the
+ * stylesheet as is.
+ */
+export function applyThemeToRoot(
+  root: ThemeRoot,
+  theme: ColorTheme,
+  variant: ThemeVariant,
+): void {
+  const dark = variant === "dark";
+  root.classList.toggle("dark", dark);
+  root.classList.toggle("dark-mode", dark);
+  for (let i = root.style.length - 1; i >= 0; i--) {
+    const name = root.style.item(i);
+    if (name.startsWith("--")) root.style.removeProperty(name);
+  }
+  for (const [name, value] of Object.entries(cssVarsFor(theme, variant))) {
+    root.style.setProperty(name, value);
+  }
+  root.style.backgroundColor =
+    theme.variants[variant]?.windowBackground ??
+    VALEON_WINDOW_BACKGROUND[variant];
+}
+
+/**
+ * The particle colour as `"r, g, b"`: the theme's `--particle-rgb` when set,
+ * otherwise Valeon's gold (dark) or mid-green (light).
+ */
+export function particleColour(raw: string, isDark: boolean): string {
+  const value = raw.trim();
+  if (/^\d{1,3}, \d{1,3}, \d{1,3}$/.test(value)) return value;
+  return isDark ? "216, 185, 90" : "54, 99, 70";
+}
+
 // --- Colour maths (WCAG 2.x) ---
 
 type Rgb = [number, number, number];
