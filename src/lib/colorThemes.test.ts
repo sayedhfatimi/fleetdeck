@@ -11,12 +11,14 @@ import {
   hexToHsl,
   hslToHex,
   hslToRgb,
+  isHslTriplet,
   isSingleVariant,
   onlyVariantNote,
   readStoredColorTheme,
   resolveVariant,
   THEME_TOKENS,
   type ThemePalette,
+  type ThemeToken,
   themeSnapshot,
   windowThemeFor,
 } from "./colorThemes";
@@ -203,5 +205,108 @@ describe("colour maths", () => {
       1,
       5,
     );
+  });
+});
+
+describe("theme palettes", () => {
+  const themed = COLOR_THEMES.filter((t) => t.id !== "valeon");
+
+  it("ships the variants each upstream project ships, and no others", () => {
+    const shipped = Object.fromEntries(
+      themed.map((t) => [t.id, Object.keys(t.variants).sort()]),
+    );
+    expect(shipped).toEqual({
+      dracula: ["dark", "light"],
+      nord: ["dark"],
+      gruvbox: ["dark", "light"],
+      "one-dark-pro": ["dark"],
+      github: ["dark", "light"],
+      solarized: ["dark", "light"],
+      ayu: ["dark", "light"],
+      catppuccin: ["dark", "light"],
+      everforest: ["dark", "light"],
+    });
+  });
+
+  it("records a source, licence and swatch for every theme", () => {
+    for (const t of COLOR_THEMES) {
+      expect(t.source, t.id).not.toBe("");
+      expect(t.licence, t.id).not.toBe("");
+      expect(t.swatch.length, t.id).toBeGreaterThanOrEqual(2);
+      expect(t.swatch.length, t.id).toBeLessThanOrEqual(3);
+      for (const hex of t.swatch) expect(hex, t.id).toMatch(/^#[\dA-F]{6}$/);
+    }
+  });
+
+  const cases = themed.flatMap((t) =>
+    (["light", "dark"] as const).flatMap((variant) => {
+      const p = t.variants[variant];
+      return p ? [{ name: `${t.name} ${variant}`, variant, p }] : [];
+    }),
+  );
+
+  it.each(cases)("$name sets every token, well-formed", ({ p }) => {
+    for (const token of THEME_TOKENS) {
+      expect(isHslTriplet(p[token]), `${token}: ${p[token]}`).toBe(true);
+    }
+    expect(p.particleRgb).toMatch(/^\d{1,3}, \d{1,3}, \d{1,3}$/);
+  });
+
+  it.each(cases)(
+    "$name paints the window in its background colour",
+    ({ p }) => {
+      expect(p.windowBackground).toMatch(/^#[\dA-F]{6}$/);
+      expect(p.windowBackground).toBe(hslToHex(p.background));
+    },
+  );
+
+  it.each(cases)("$name meets WCAG AA (4.5:1) for text", ({ variant, p }) => {
+    const pairs: [string, string, string][] = [];
+    for (const surface of ["background", "card"] as const) {
+      for (const text of [
+        "foreground",
+        "muted-foreground",
+        "status-running",
+        "status-pending",
+        // Error text and the stopped/error status words.
+        "destructive",
+      ] as const) {
+        pairs.push([text, surface, `${text} on ${surface}`]);
+      }
+    }
+    pairs.push(["primary-foreground", "primary", "text on the brand fill"]);
+    pairs.push([
+      "destructive-foreground",
+      "destructive",
+      "text on destructive",
+    ]);
+    pairs.push(["sidebar-foreground", "sidebar", "sidebar text"]);
+    pairs.push([
+      "sidebar-accent-foreground",
+      "sidebar-accent",
+      "selected sidebar item",
+    ]);
+    const failures = pairs
+      .map(([fg, bg, label]) => ({
+        label,
+        ratio: contrastRatio(
+          p[fg as ThemeToken],
+          p[bg as ThemeToken],
+          p.background,
+        ),
+      }))
+      .filter(({ ratio }) => ratio < 4.5)
+      .map(({ label, ratio }) => `${label}: ${ratio.toFixed(2)}`);
+    // Tooltips: a literal white title on --foreground (light) or --sidebar
+    // (dark), with the supporting text in --tooltip-supporting.
+    const tooltip = variant === "dark" ? p.sidebar : p.foreground;
+    for (const [fg, label] of [
+      ["0 0% 100%", "tooltip title"],
+      [p["tooltip-supporting"], "tooltip supporting text"],
+    ] as const) {
+      const ratio = contrastRatio(fg, tooltip);
+      if (ratio < 4.5) failures.push(`${label}: ${ratio.toFixed(2)}`);
+    }
+    expect(failures).toEqual([]);
   });
 });
