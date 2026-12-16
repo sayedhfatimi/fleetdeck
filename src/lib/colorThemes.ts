@@ -96,74 +96,514 @@ const VALEON: ColorTheme = {
   variants: {},
 };
 
+/**
+ * The colours a palette is built from. Hex values are read verbatim from the
+ * theme's upstream project; an HSL triplet marks a value changed for WCAG AA
+ * (lightness only, upstream hue kept), with the upstream value noted beside it.
+ */
+interface PaletteRoles {
+  background: string;
+  /** Raised surface: cards, popovers, menus. */
+  card: string;
+  foreground: string;
+  /** Hover and selected surfaces. */
+  secondary: string;
+  secondaryForeground: string;
+  muted: string;
+  mutedForeground: string;
+  border: string;
+  /** The theme's signature accent: FleetDeck's brand colour. */
+  primary: string;
+  primaryForeground: string;
+  destructive: string;
+  destructiveForeground: string;
+  sidebar: string;
+  /** Selected-item fill; defaults to a tint of `primary` on `sidebar`. */
+  sidebarAccent?: string;
+  /** Selected-item text; defaults to `foreground` in light (as Valeon), `primary` in dark. */
+  sidebarAccentForeground?: string;
+  charts: readonly [string, string, string, string, string];
+  /** FleetDeck's status hues; only lightness may differ per variant. */
+  statusRunning: string;
+  statusPending: string;
+}
+
+/** Hex or HSL triplet → HSL triplet. */
+function toHsl(value: string): string {
+  return value.startsWith("#") ? hexToHsl(value) : value;
+}
+
+function shiftLightness(value: string, delta: number): string {
+  const [h, s, l] = toHsl(value).split(/\s+/);
+  const next = Math.min(100, Math.max(0, Number.parseFloat(l ?? "0") + delta));
+  return `${h} ${s} ${Math.round(next * 10) / 10}%`;
+}
+
+/** `amount` of `b` mixed into `a`, in sRGB. */
+function mix(a: string, b: string, amount: number): string {
+  const ra = hslToRgb(toHsl(a));
+  const rb = hslToRgb(toHsl(b));
+  const rgb = ra.map((c, i) => Math.round(c + ((rb[i] ?? 0) - c) * amount));
+  return hexToHsl(
+    `#${rgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`,
+  );
+}
+
+/**
+ * Maps a theme's colours onto every token the stylesheet reads. Hover
+ * shades and tints, which editor palettes don't define, are derived the way
+ * Valeon's are: a lightness step from the base colour, or a mix of two
+ * upstream colours.
+ */
+function buildPalette(
+  variant: ThemeVariant,
+  roles: PaletteRoles,
+): ThemePalette {
+  const dark = variant === "dark";
+  const c = Object.fromEntries(
+    Object.entries(roles).map(([key, value]) => [
+      key,
+      typeof value === "string" ? toHsl(value) : value,
+    ]),
+  ) as Omit<PaletteRoles, "charts">;
+  const charts = roles.charts.map(toHsl);
+  return {
+    background: c.background,
+    foreground: c.foreground,
+    card: c.card,
+    "card-foreground": c.foreground,
+    popover: c.card,
+    "popover-foreground": c.foreground,
+    primary: c.primary,
+    "primary-foreground": c.primaryForeground,
+    secondary: c.secondary,
+    "secondary-foreground": c.secondaryForeground,
+    muted: c.muted,
+    "muted-foreground": c.mutedForeground,
+    accent: c.primary,
+    "accent-foreground": c.primaryForeground,
+    destructive: c.destructive,
+    "destructive-foreground": c.destructiveForeground,
+    border: c.border,
+    input: c.border,
+    ring: c.primary,
+    "chart-1": charts[0] ?? c.primary,
+    "chart-2": charts[1] ?? c.primary,
+    "chart-3": charts[2] ?? c.primary,
+    "chart-4": charts[3] ?? c.primary,
+    "chart-5": charts[4] ?? c.primary,
+    sidebar: c.sidebar,
+    "sidebar-foreground": c.foreground,
+    "sidebar-accent":
+      c.sidebarAccent ?? mix(c.sidebar, c.primary, dark ? 0.14 : 0.1),
+    "sidebar-accent-foreground":
+      c.sidebarAccentForeground ?? (dark ? c.primary : c.foreground),
+    "sidebar-border": c.border,
+    "status-running": c.statusRunning,
+    "status-pending": c.statusPending,
+    "brand-solid-hover": shiftLightness(c.primary, dark ? 6 : -6),
+    "destructive-solid-hover": shiftLightness(c.destructive, dark ? 6 : -6),
+    "brand-text-hover": shiftLightness(c.primary, dark ? 10 : -8),
+    "destructive-text-hover": shiftLightness(c.destructive, dark ? 10 : -9),
+    "tooltip-supporting": dark ? c.foreground : c.background,
+    "util-brand-100": mix(c.background, c.primary, dark ? 0.22 : 0.18),
+    "util-brand-200": dark
+      ? `${c.primary} / 0.32`
+      : mix(c.background, c.primary, 0.35),
+    windowBackground: hslToHex(c.background),
+    particleRgb: hslToRgb(c.primary).join(", "),
+  };
+}
+
+/** FleetDeck's CVD-tested status colours (uui-theme.css), the starting point. */
+const STATUS_LIGHT = {
+  statusRunning: "123 46% 34%",
+  statusPending: "200 53% 35%",
+};
+const STATUS_DARK = {
+  statusRunning: "148 48% 55%",
+  statusPending: "200 52% 59%",
+};
+
 /** The registry, one entry per id in `COLOR_THEME_IDS`, in that order. */
 export const COLOR_THEMES: readonly ColorTheme[] = [
   VALEON,
-  // Palettes, sources and licences are filled from each upstream project.
   {
     id: "dracula",
     name: "Dracula",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // The spec lists Dracula Classic (dark) and its "complementary light
+    // theme", Alucard Classic.
+    source: "https://draculatheme.com/spec",
+    licence: "MIT",
+    swatch: ["#282A36", "#BD93F9", "#FF79C6"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#FFFBEB",
+        card: "#EFEDDC", // floating interactive elements
+        foreground: "#1F1F1F",
+        secondary: "#DEDCCF", // background light
+        secondaryForeground: "#1F1F1F",
+        muted: "#ECE9DF", // background lighter
+        mutedForeground: "#6C664B", // comment
+        border: "#CECCC0", // background dark
+        primary: "#644AC9", // purple
+        primaryForeground: "#FFFBEB",
+        destructive: "6 65.7% 46%", // red #CB3A2A (L 48%): lightness only, for 4.5:1
+        destructiveForeground: "#FFFBEB",
+        sidebar: "#ECE9DF",
+        charts: ["#644AC9", "#A3144D", "#036A96", "#14710A", "#A34D14"],
+        ...STATUS_LIGHT,
+        statusRunning: "123 46% 32%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
+      }),
+      dark: buildPalette("dark", {
+        background: "#282A36",
+        card: "#343746", // floating interactive elements
+        foreground: "#F8F8F2",
+        secondary: "#424450", // background lighter
+        secondaryForeground: "#F8F8F2",
+        muted: "#343746", // background light
+        mutedForeground: "225.5 26.6% 67%", // comment #6272A4 (L 51.4%): lightness only, for 4.5:1
+        border: "#44475A", // selection
+        primary: "#BD93F9", // purple
+        primaryForeground: "#282A36",
+        destructive: "0 100% 73%", // red #FF5555 (L 66.7%): lightness only, for 4.5:1
+        destructiveForeground: "#282A36",
+        sidebar: "#21222C", // background dark
+        charts: ["#BD93F9", "#FF79C6", "#8BE9FD", "#50FA7B", "#FFB86C"],
+        ...STATUS_DARK,
+      }),
+    },
   },
   {
     id: "nord",
     name: "Nord",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // Nord ships one theme, dark (the official VS Code port's only theme is
+    // "Nord", uiTheme vs-dark); Snow Storm colours are text colours there.
+    source: "https://github.com/nordtheme/nord",
+    licence: "MIT",
+    swatch: ["#2E3440", "#88C0D0", "#ECEFF4"],
+    variants: {
+      dark: buildPalette("dark", {
+        background: "#2E3440", // nord0
+        card: "#3B4252", // nord1
+        foreground: "#D8DEE9", // nord4
+        secondary: "#434C5E", // nord2
+        secondaryForeground: "#E5E9F0", // nord5
+        muted: "#3B4252", // nord1
+        mutedForeground: "220 16.5% 70%", // nord3 #4C566A (L 35.7%): lightness only, for 4.5:1
+        border: "#434C5E", // nord2
+        primary: "#88C0D0", // nord8
+        primaryForeground: "#2E3440",
+        destructive: "354.3 42.3% 74%", // nord11 #BF616A (L 56.5%): lightness only, for 4.5:1
+        destructiveForeground: "#2E3440",
+        sidebar: "#2E3440",
+        charts: ["#88C0D0", "#A3BE8C", "#EBCB8B", "#B48EAD", "#D08770"],
+        ...STATUS_DARK,
+        statusPending: "200 52% 66%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+      }),
+    },
   },
   {
     id: "gruvbox",
     name: "Gruvbox",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // colors/gruvbox.vim, contrast "medium" (bg0 = dark0 / light0).
+    source: "https://github.com/morhetz/gruvbox",
+    licence: "MIT/X11",
+    swatch: ["#282828", "#FE8019", "#EBDBB2"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#FBF1C7", // light0
+        card: "#F9F5D7", // light0_hard
+        foreground: "#3C3836", // dark1 (fg1)
+        secondary: "#EBDBB2", // light1
+        secondaryForeground: "#504945", // dark2
+        muted: "#F2E5BC", // light0_soft
+        mutedForeground: "30 12.1% 42%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
+        border: "#D5C4A1", // light2
+        primary: "#AF3A03", // faded_orange
+        primaryForeground: "#FBF1C7",
+        destructive: "#9D0006", // faded_red
+        destructiveForeground: "#FBF1C7",
+        sidebar: "#F2E5BC", // light0_soft
+        charts: ["#AF3A03", "#79740E", "#076678", "#8F3F71", "#B57614"],
+        ...STATUS_LIGHT,
+        statusRunning: "123 46% 33%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
+      }),
+      dark: buildPalette("dark", {
+        background: "#282828", // dark0
+        card: "#3C3836", // dark1
+        foreground: "#EBDBB2", // light1 (fg1)
+        secondary: "#504945", // dark2
+        secondaryForeground: "#D5C4A1", // light2
+        muted: "#3C3836", // dark1
+        mutedForeground: "30 12.1% 63%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
+        border: "#504945", // dark2
+        primary: "#FE8019", // bright_orange
+        primaryForeground: "#282828",
+        destructive: "6.3 96.1% 71%", // bright_red #FB4934 (L 59.4%): lightness only, for 4.5:1
+        destructiveForeground: "#282828",
+        sidebar: "#1D2021", // dark0_hard
+        charts: ["#FE8019", "#B8BB26", "#83A598", "#D3869B", "#FABD2F"],
+        ...STATUS_DARK,
+        statusPending: "200 52% 60%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+      }),
+    },
   },
   {
     id: "one-dark-pro",
     name: "One Dark Pro",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // All five upstream flavours (One Dark Pro, Flat, Darker, Mix, Night
+    // Flat) are dark; this is "One Dark Pro" (themes/OneDark-Pro.json).
+    source: "https://github.com/Binaryify/OneDark-Pro",
+    licence: "MIT",
+    swatch: ["#282C34", "#61AFEF", "#C678DD"],
+    variants: {
+      dark: buildPalette("dark", {
+        background: "#282C34", // editor.background
+        card: "#21252B", // editorWidget.background
+        foreground: "#ABB2BF", // editor.foreground
+        secondary: "#2C313A", // list.hoverBackground
+        secondaryForeground: "#ABB2BF",
+        muted: "#2C313A",
+        mutedForeground: "220 6.2% 59%", // comment #7F848E (L 52.7%): lightness only, for 4.5:1
+        border: "#3E4452", // panel.border
+        primary: "#61AFEF", // blue
+        primaryForeground: "#282C34",
+        destructive: "355.3 65.2% 66%", // red #E06C75 (L 65.1%): lightness only, for 4.5:1
+        destructiveForeground: "#282C34",
+        sidebar: "#21252B", // sideBar.background
+        charts: ["#61AFEF", "#98C379", "#E5C07B", "#C678DD", "#56B6C2"],
+        ...STATUS_DARK,
+      }),
+    },
   },
   {
     id: "github",
     name: "GitHub",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // GitHub Light Default and GitHub Dark Default (themes/*-default.json).
+    source: "https://github.com/primer/github-vscode-theme",
+    licence: "MIT",
+    swatch: ["#0D1117", "#4493F8", "#FFFFFF"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#FFFFFF", // editor.background
+        card: "#FFFFFF", // editorWidget.background
+        foreground: "#1F2328", // foreground
+        secondary: "#E6EAEF", // button.secondaryBackground
+        secondaryForeground: "#1F2328",
+        muted: "#F6F8FA", // sideBar.background
+        mutedForeground: "#59636E", // descriptionForeground
+        border: "#D1D9E0", // panel.border
+        primary: "#0969DA", // focusBorder, textLink.foreground
+        primaryForeground: "#FFFFFF",
+        destructive: "#D1242F", // errorForeground
+        destructiveForeground: "#FFFFFF",
+        sidebar: "#F6F8FA", // sideBar.background
+        charts: ["#0969DA", "#1F883D", "#8250DF", "#1B7C83", "#CF222E"],
+        ...STATUS_LIGHT,
+      }),
+      dark: buildPalette("dark", {
+        background: "#0D1117", // editor.background
+        card: "#151B23", // checkbox.background
+        foreground: "#F0F6FC", // foreground
+        secondary: "#2A313C", // button.secondaryBackground
+        secondaryForeground: "#F0F6FC",
+        muted: "#151B23",
+        mutedForeground: "#9198A1", // descriptionForeground
+        border: "#3D444D", // panel.border
+        primary: "#4493F8", // textLink.foreground
+        primaryForeground: "#0D1117",
+        destructive: "#F85149", // errorForeground
+        destructiveForeground: "#0D1117",
+        sidebar: "#010409", // sideBar.background
+        charts: ["#4493F8", "#3FB950", "#BE8FFF", "#39C5CF", "#D29922"],
+        ...STATUS_DARK,
+      }),
+    },
   },
   {
     id: "solarized",
     name: "Solarized",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // README "The Values" and "Usage & Development": dark body text is
+    // base0 on base03, light inverts to base00 on base3.
+    source: "https://github.com/altercation/solarized",
+    licence: "MIT",
+    swatch: ["#002B36", "#268BD2", "#FDF6E3"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#FDF6E3", // base3
+        card: "#FDF6E3", // base3
+        foreground: "196 12.9% 36%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
+        secondary: "#EEE8D5", // base2
+        secondaryForeground: "#586E75", // base01
+        muted: "#EEE8D5", // base2
+        mutedForeground: "180 6.9% 42%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
+        border: mix("#EEE8D5", "#93A1A1", 0.3), // base2 toward base1
+        primary: "204.8 69.4% 41%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
+        primaryForeground: "#FDF6E3",
+        destructive: "1 71.2% 50%", // red #DC322F (L 52.4%): lightness only, for 4.5:1
+        destructiveForeground: "#FDF6E3",
+        sidebar: "#EEE8D5", // base2
+        charts: ["#268BD2", "#859900", "#B58900", "#D33682", "#2AA198"],
+        ...STATUS_LIGHT,
+      }),
+      dark: buildPalette("dark", {
+        background: "#002B36", // base03
+        card: "#073642", // base02
+        foreground: "186.3 8.3% 58%", // base0 #839496 (L 55.1%): lightness only, for 4.5:1
+        secondary: "#073642", // base02
+        secondaryForeground: "#93A1A1", // base1
+        muted: "#073642", // base02
+        mutedForeground: "194.5 14.1% 59%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
+        border: mix("#073642", "#586E75", 0.3), // base02 toward base01
+        primary: "204.8 69.4% 52%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
+        primaryForeground: "#002B36",
+        destructive: "1 71.2% 69%", // red #DC322F (L 52.4%): lightness only, for 4.5:1
+        destructiveForeground: "#002B36",
+        sidebar: "#073642", // base02
+        sidebarAccentForeground: "180 6.9% 65%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
+        charts: ["#268BD2", "#859900", "#B58900", "#D33682", "#2AA198"],
+        ...STATUS_DARK,
+      }),
+    },
   },
-  { id: "ayu", name: "Ayu", source: "", licence: "", swatch: [], variants: {} },
+  {
+    id: "ayu",
+    name: "Ayu",
+    // Ayu Light and Ayu Dark (not Mirage), from the VS Code port built on
+    // ayu-colors. Its translucent text colours are composited onto the
+    // editor background here.
+    source: "https://github.com/ayu-theme/vscode-ayu",
+    licence: "MIT",
+    swatch: ["#10141C", "#E6B450", "#FCFCFC"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#FCFCFC", // editor.background
+        card: "#FAFAFA", // editorWidget.background
+        foreground: "#5C6166", // editor.foreground #020a12a3 on background
+        secondary: "#E8EAED", // list.hoverBackground #6b7d8f24 on background
+        secondaryForeground: "#5C6166",
+        muted: "#F8F9FA", // sideBar.background
+        mutedForeground: "214.3 12.8% 46%", // descriptionForeground #021a3c7a on background #8490A0 (L 57.3%): lightness only, for 4.5:1
+        border: "#EAEDEF", // panel.border #6b7d8f1f on background
+        primary: "#F29718", // button.background, focusBorder
+        primaryForeground: "35.5 98.4% 18%", // button.foreground #7E4B01 (L 24.9%): lightness only, for 4.5:1
+        destructive: "0 75% 51%", // errorForeground #E65050 (L 60.8%): lightness only, for 4.5:1
+        destructiveForeground: "#FCFCFC",
+        sidebar: "#F8F9FA", // sideBar.background
+        charts: ["#F29718", "#6CBF43", "#21A1E2", "#A176CB", "#4ABC96"],
+        ...STATUS_LIGHT,
+      }),
+      dark: buildPalette("dark", {
+        background: "#10141C", // editor.background
+        card: "#141821", // editorWidget.background
+        foreground: "#BFBDB6", // editor.foreground #fcf8ecbd on background
+        secondary: "#1E242F", // list.hoverBackground #47526640 on background
+        secondaryForeground: "#BFBDB6",
+        muted: "#141821",
+        mutedForeground: "222.6 14.4% 54%", // descriptionForeground #c4d6fe6b on background #5C657B (L 42.2%): lightness only, for 4.5:1
+        border: "#1B1F29", // panel.border
+        primary: "#E6B450", // button.background, focusBorder
+        primaryForeground: "40.2 53.2% 24%", // button.foreground #765B24 (L 30.2%): lightness only, for 4.5:1
+        destructive: "#D95757", // errorForeground
+        destructiveForeground: "#10141C",
+        sidebar: "#0D1017", // sideBar.background
+        charts: ["#E6B450", "#70BF56", "#4FBFFF", "#D0A1FF", "#93E2C8"],
+        ...STATUS_DARK,
+      }),
+    },
+  },
   {
     id: "catppuccin",
     name: "Catppuccin",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // Latte (light) and Mocha (dark) from palette.json; mauve as the accent.
+    source: "https://github.com/catppuccin/palette",
+    licence: "MIT",
+    swatch: ["#1E1E2E", "#CBA6F7", "#EFF1F5"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#EFF1F5", // base
+        card: "#E6E9EF", // mantle
+        foreground: "#4C4F69", // text
+        secondary: "#CCD0DA", // surface0
+        secondaryForeground: "#5C5F77", // subtext1
+        muted: "#E6E9EF", // mantle
+        mutedForeground: "232.8 10.4% 44%", // subtext0 #6C6F85 (L 47.3%): lightness only, for 4.5:1
+        border: "#BCC0CC", // surface1
+        primary: "#8839EF", // mauve
+        primaryForeground: "#EFF1F5",
+        destructive: "347.1 86.7% 43%", // red #D20F39 (L 44.1%): lightness only, for 4.5:1
+        destructiveForeground: "#EFF1F5",
+        sidebar: "#DCE0E8", // crust
+        charts: ["#8839EF", "#1E66F5", "#40A02B", "#FE640B", "#179299"],
+        ...STATUS_LIGHT,
+        statusRunning: "123 46% 32%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
+      }),
+      dark: buildPalette("dark", {
+        background: "#1E1E2E", // base
+        card: "#181825", // mantle
+        foreground: "#CDD6F4", // text
+        secondary: "#313244", // surface0
+        secondaryForeground: "#BAC2DE", // subtext1
+        muted: "#181825", // mantle
+        mutedForeground: "#A6ADC8", // subtext0
+        border: "#45475A", // surface1
+        primary: "#CBA6F7", // mauve
+        primaryForeground: "#1E1E2E",
+        destructive: "#F38BA8", // red
+        destructiveForeground: "#1E1E2E",
+        sidebar: "#11111B", // crust
+        charts: ["#CBA6F7", "#89B4FA", "#A6E3A1", "#FAB387", "#94E2D5"],
+        ...STATUS_DARK,
+      }),
+    },
   },
   {
     id: "everforest",
     name: "Everforest",
-    source: "",
-    licence: "",
-    swatch: [],
-    variants: {},
+    // autoload/everforest.vim, background "medium".
+    source: "https://github.com/sainnhe/everforest",
+    licence: "MIT",
+    swatch: ["#2D353B", "#A7C080", "#FDF6E3"],
+    variants: {
+      light: buildPalette("light", {
+        background: "#FDF6E3", // bg0
+        card: "#F4F0D9", // bg1
+        foreground: "#5C6A72", // fg
+        secondary: "#EFEBD4", // bg2
+        secondaryForeground: "#5C6A72",
+        muted: "#F4F0D9", // bg1
+        mutedForeground: "116.3 6.8% 41%", // grey2 #829181 (L 53.7%): lightness only, for 4.5:1
+        border: "#E0DCC7", // bg4
+        primary: "67.5 98.8% 23%", // green #8DA101 (L 31.8%): lightness only, for 4.5:1
+        primaryForeground: "#FDF6E3",
+        destructive: "1.1 92.2% 44%", // red #F85552 (L 64.7%): lightness only, for 4.5:1
+        destructiveForeground: "#FDF6E3",
+        sidebar: "#EFEBD4", // bg_dim
+        sidebarAccent: "#F0F1D2", // bg_green
+        charts: ["#8DA101", "#3A94C5", "#DFA000", "#DF69BA", "#35A77C"],
+        ...STATUS_LIGHT,
+        statusRunning: "123 46% 33%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
+      }),
+      dark: buildPalette("dark", {
+        background: "#2D353B", // bg0
+        card: "#343F44", // bg1
+        foreground: "#D3C6AA", // fg
+        secondary: "#3D484D", // bg2
+        secondaryForeground: "#D3C6AA",
+        muted: "#343F44", // bg1
+        mutedForeground: "135 6.5% 65%", // grey2 #9DA9A0 (L 63.9%): lightness only, for 4.5:1
+        border: "#475258", // bg3
+        primary: "#A7C080", // green
+        primaryForeground: "#2D353B",
+        destructive: "358.8 67.5% 74%", // red #E67E80 (L 69.8%): lightness only, for 4.5:1
+        destructiveForeground: "#2D353B",
+        sidebar: "#232A2E", // bg_dim
+        charts: ["#A7C080", "#7FBBB3", "#DBBC7F", "#D699B6", "#E69875"],
+        ...STATUS_DARK,
+        statusPending: "200 52% 63%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+      }),
+    },
   },
 ];
 

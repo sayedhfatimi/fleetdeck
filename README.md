@@ -72,6 +72,22 @@ bun run stage:sidecar
 bun run tauri:dev
 ```
 
+## Colour themes
+
+Besides FleetDeck's own Valeon theme, **Settings → Appearance & Currency** offers nine popular editor colour themes. Each brings the light and dark variants its project ships; a theme with only one variant ignores the light/dark setting while it's selected. The palettes are mapped onto FleetDeck's interface colours, and a few text colours are lightened or darkened (hue kept) so every variant meets WCAG AA contrast. Credits:
+
+| Theme        | Variants                                        | Source                                                                      | Licence                 |
+| ------------ | ----------------------------------------------- | --------------------------------------------------------------------------- | ----------------------- |
+| Dracula      | Alucard Classic (light), Dracula Classic (dark) | [draculatheme.com/spec](https://draculatheme.com/spec)                      | MIT, © Dracula Theme    |
+| Nord         | Dark                                            | [nordtheme/nord](https://github.com/nordtheme/nord)                         | MIT, © Sven Greb        |
+| Gruvbox      | Light, Dark (medium contrast)                   | [morhetz/gruvbox](https://github.com/morhetz/gruvbox)                       | MIT/X11, © morhetz      |
+| One Dark Pro | Dark                                            | [Binaryify/OneDark-Pro](https://github.com/Binaryify/OneDark-Pro)           | MIT, © Binaryify        |
+| GitHub       | Light Default, Dark Default                     | [primer/github-vscode-theme](https://github.com/primer/github-vscode-theme) | MIT, © Primer           |
+| Solarized    | Light, Dark                                     | [altercation/solarized](https://github.com/altercation/solarized)           | MIT, © Ethan Schoonover |
+| Ayu          | Light, Dark                                     | [ayu-theme/vscode-ayu](https://github.com/ayu-theme/vscode-ayu)             | MIT, © Ike Kurghinyan   |
+| Catppuccin   | Latte (light), Mocha (dark)                     | [catppuccin/palette](https://github.com/catppuccin/palette)                 | MIT, © Catppuccin       |
+| Everforest   | Light, Dark (medium)                            | [sainnhe/everforest](https://github.com/sainnhe/everforest)                 | MIT, © sainnhe          |
+
 ## License
 
 [Apache-2.0](./LICENSE) — **A Valeon project.**
