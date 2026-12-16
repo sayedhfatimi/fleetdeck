@@ -12,11 +12,12 @@ import {
   Trash01,
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Tabs } from "@/components/application/tabs/tabs";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
+import { ColorThemeSwatch } from "@/components/ui/ColorThemeSwatch";
 import {
   FieldLabel,
   Input,
@@ -28,6 +29,11 @@ import { InfoTooltip } from "@/components/ui/Overlay";
 import { useCredentialStatus } from "@/hooks/useCredentialStatus";
 import type { ThemeMode } from "@/hooks/useTheme";
 import { cn } from "@/lib/cn";
+import {
+  COLOR_THEMES,
+  type ColorThemeId,
+  isColorThemeId,
+} from "@/lib/colorThemes";
 import { removeCredential, storeCredential } from "@/lib/credentials";
 import { parseFxRates, SUPPORTED_CURRENCIES } from "@/lib/currency";
 import { errorText } from "@/lib/feedback";
@@ -68,15 +74,31 @@ const EMPTY_FORM: ProviderFormState = {
 export function SettingsPage({
   themeMode,
   onThemeChange,
+  colorTheme,
+  onColorThemeChange,
+  singleVariantNote,
   backendConfig,
   initialTab = "providers",
 }: {
   themeMode: ThemeMode;
   onThemeChange: (mode: ThemeMode) => void;
+  colorTheme: ColorThemeId;
+  onColorThemeChange: (id: ColorThemeId) => void;
+  /** Set while the colour theme has one variant: the mode can't apply. */
+  singleVariantNote: string | null;
   backendConfig: BackendConfig | null;
   initialTab?: SettingsTab;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const colorThemeOptions = useMemo(
+    () =>
+      COLOR_THEMES.map((theme) => ({
+        value: theme.id,
+        label: theme.name,
+        leading: <ColorThemeSwatch theme={theme} />,
+      })),
+    [],
+  );
 
   useEffect(() => {
     setTab(initialTab);
@@ -527,35 +549,59 @@ export function SettingsPage({
             <Card>
               <CardHeader
                 title="Appearance"
-                description="Sync automatically with your OS or pin Light / Dark mode."
+                description="Pick a colour theme, then sync with your OS or pin Light / Dark mode."
               />
-              <div className="p-5">
-                <div className="grid grid-cols-3 gap-2.5">
-                  {(
-                    [
-                      { id: "system", label: "System", icon: Monitor01 },
-                      { id: "light", label: "Light", icon: Sun },
-                      { id: "dark", label: "Dark", icon: Moon01 },
-                    ] as const
-                  ).map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => {
-                        onThemeChange(id);
-                        void updateDeckSettings({ theme: id });
-                      }}
-                      className={cn(
-                        "flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-4 text-xs font-medium transition-all",
-                        themeMode === id
-                          ? "border-brand-500 bg-bg-brand-primary text-text-brand-primary shadow-xs"
-                          : "border-border-secondary bg-bg-secondary text-text-secondary hover:border-border-primary",
-                      )}
-                    >
-                      <Icon className="size-5" />
-                      {label}
-                    </button>
-                  ))}
+              <div className="space-y-4 p-5">
+                <div>
+                  <FieldLabel
+                    label="Colour theme"
+                    tooltip="Valeon is FleetDeck's own theme. The others are popular editor themes, each with the light and dark variants its project ships."
+                  />
+                  <Select
+                    aria-label="Colour theme"
+                    value={colorTheme}
+                    options={colorThemeOptions}
+                    onValueChange={(value) => {
+                      if (!isColorThemeId(value)) return;
+                      onColorThemeChange(value);
+                      void updateDeckSettings({ colorTheme: value });
+                    }}
+                  />
+                </div>
+                <div>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {(
+                      [
+                        { id: "system", label: "System", icon: Monitor01 },
+                        { id: "light", label: "Light", icon: Sun },
+                        { id: "dark", label: "Dark", icon: Moon01 },
+                      ] as const
+                    ).map(({ id, label, icon: Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={singleVariantNote !== null}
+                        onClick={() => {
+                          onThemeChange(id);
+                          void updateDeckSettings({ theme: id });
+                        }}
+                        className={cn(
+                          "flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-4 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50",
+                          themeMode === id
+                            ? "border-brand-500 bg-bg-brand-primary text-text-brand-primary shadow-xs"
+                            : "border-border-secondary bg-bg-secondary text-text-secondary enabled:hover:border-border-primary",
+                        )}
+                      >
+                        <Icon className="size-5" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {singleVariantNote && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      {singleVariantNote}
+                    </p>
+                  )}
                 </div>
               </div>
             </Card>

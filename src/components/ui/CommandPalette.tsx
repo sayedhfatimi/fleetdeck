@@ -2,6 +2,7 @@ import { api } from "@convex/_generated/api";
 import {
   Activity,
   BarChartSquare02,
+  Brush01,
   Copy01,
   CpuChip01,
   Globe02,
@@ -29,6 +30,8 @@ import {
 import type { NavSection } from "@/components/layout/AppShell";
 import { useServerSsh } from "@/hooks/useServerSsh";
 import type { ThemeMode } from "@/hooks/useTheme";
+import type { ColorThemeId } from "@/lib/colorThemes";
+import { colorThemeCommands, firstRunnable } from "@/lib/commandPalette";
 import { availableActions } from "@/lib/resourceActions";
 
 type PaletteCommand = {
@@ -37,6 +40,8 @@ type PaletteCommand = {
   group: "Actions" | "Navigation" | "Instances" | "Theme";
   hint?: string;
   icon: ReactNode;
+  /** Shown but not runnable (the mode commands under a single-variant theme). */
+  disabled?: boolean;
   run: () => void;
 };
 
@@ -48,6 +53,9 @@ export function CommandPalette({
   onReconcile,
   onSyncCatalog,
   onThemeChange,
+  colorTheme,
+  onColorThemeChange,
+  singleVariantNote,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -56,6 +64,10 @@ export function CommandPalette({
   onReconcile: () => void;
   onSyncCatalog: () => void;
   onThemeChange: (mode: ThemeMode) => void;
+  colorTheme: ColorThemeId;
+  onColorThemeChange: (id: ColorThemeId) => void;
+  /** Set while the colour theme has one variant: the mode commands are disabled. */
+  singleVariantNote: string | null;
 }) {
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -172,6 +184,8 @@ export function CommandPalette({
         id: "theme-system",
         label: "Theme: Follow OS System",
         group: "Theme",
+        hint: singleVariantNote ?? undefined,
+        disabled: singleVariantNote !== null,
         icon: <Monitor01 className="size-4" />,
         run: () => onThemeChange("system"),
       },
@@ -179,6 +193,8 @@ export function CommandPalette({
         id: "theme-light",
         label: "Theme: Light Mode",
         group: "Theme",
+        hint: singleVariantNote ?? undefined,
+        disabled: singleVariantNote !== null,
         icon: <Sun className="size-4" />,
         run: () => onThemeChange("light"),
       },
@@ -186,9 +202,19 @@ export function CommandPalette({
         id: "theme-dark",
         label: "Theme: Dark Mode",
         group: "Theme",
+        hint: singleVariantNote ?? undefined,
+        disabled: singleVariantNote !== null,
         icon: <Moon01 className="size-4" />,
         run: () => onThemeChange("dark"),
       },
+      ...colorThemeCommands(colorTheme).map(({ id, label, hint, themeId }) => ({
+        id,
+        label,
+        group: "Theme" as const,
+        hint,
+        icon: <Brush01 className="size-4" />,
+        run: () => onColorThemeChange(themeId),
+      })),
     ];
 
     for (const srv of serversPage?.page ?? []) {
@@ -221,6 +247,9 @@ export function CommandPalette({
     onReconcile,
     onSyncCatalog,
     onThemeChange,
+    colorTheme,
+    onColorThemeChange,
+    singleVariantNote,
   ]);
 
   const filtered = useMemo(() => {
@@ -269,9 +298,10 @@ export function CommandPalette({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && filtered[0]) {
+                const first = firstRunnable(filtered);
+                if (e.key === "Enter" && first) {
                   e.preventDefault();
-                  execute(filtered[0]);
+                  execute(first);
                 }
               }}
               placeholder="Jump to page, launch instance, copy SSH, switch theme…"
@@ -300,7 +330,8 @@ export function CommandPalette({
               <ListBoxItem
                 id={item.id}
                 textValue={item.label}
-                className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm text-popover-foreground outline-none transition-colors data-[focused]:bg-sidebar-accent data-[focused]:text-sidebar-accent-foreground"
+                isDisabled={item.disabled}
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm text-popover-foreground outline-none transition-colors data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[focused]:bg-sidebar-accent data-[focused]:text-sidebar-accent-foreground"
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <span className="text-muted-foreground">{item.icon}</span>
