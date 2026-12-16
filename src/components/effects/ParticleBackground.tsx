@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { particleColour } from "@/lib/colorThemes";
 
 interface Particle {
   x: number;
@@ -18,6 +19,16 @@ interface ParticleBackgroundProps {
   mouseInteraction?: boolean;
 }
 
+/** The particle colour as "r, g, b", read from `<html>`. */
+function readParticleColour(): string {
+  if (typeof document === "undefined") return particleColour("", true);
+  const root = document.documentElement;
+  return particleColour(
+    root.style.getPropertyValue("--particle-rgb"),
+    root.classList.contains("dark"),
+  );
+}
+
 /**
  * Ambient canvas background — slowly drifting particles connected by
  * faint lines, with a subtle parallax response to the cursor. Mounted
@@ -27,6 +38,8 @@ interface ParticleBackgroundProps {
  * Adapted from `valeon-org/ui/src/components/ParticleBackground.tsx`:
  *   dark mode  → gold (216, 185, 90) on dark forest background
  *   light mode → mid-green (54, 99, 70) on cream-green background
+ * A colour theme sets its own colour as the inline `--particle-rgb` on
+ * `<html>` (start-up script and useTheme); Valeon leaves it unset.
  */
 export function ParticleBackground({
   particleCount = 80,
@@ -36,11 +49,7 @@ export function ParticleBackground({
   showConnections = true,
   mouseInteraction = true,
 }: ParticleBackgroundProps = {}) {
-  const [isDark, setIsDark] = useState(
-    () =>
-      typeof document !== "undefined" &&
-      document.documentElement.classList.contains("dark"),
-  );
+  const [colour, setColour] = useState(readParticleColour);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const particlesRef = useRef<Particle[]>([]);
   const animationRef = useRef<number>(0);
@@ -48,13 +57,14 @@ export function ParticleBackground({
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    const sync = () =>
-      setIsDark(document.documentElement.classList.contains("dark"));
+    const sync = () => setColour(readParticleColour());
     sync();
+    // `style` too: switching between two dark themes changes only the
+    // inline --particle-rgb, not the class.
     const observer = new MutationObserver(sync);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class"],
+      attributeFilter: ["class", "style"],
     });
     return () => observer.disconnect();
   }, []);
@@ -84,8 +94,8 @@ export function ParticleBackground({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const particleColor = isDark ? "216, 185, 90" : "54, 99, 70";
-    const connectionColor = isDark ? "216, 185, 90" : "54, 99, 70";
+    const particleColor = colour;
+    const connectionColor = colour;
 
     const resize = () => {
       const dpr = window.devicePixelRatio || 1;
@@ -189,7 +199,7 @@ export function ParticleBackground({
     connectionDistance,
     mouseInteraction,
     speed,
-    isDark,
+    colour,
   ]);
 
   return (
