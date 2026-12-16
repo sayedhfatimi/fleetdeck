@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { vColorThemeId } from "./constants";
 
 const vProviderName = v.union(
   v.literal("hetzner"),
@@ -35,6 +36,8 @@ export default defineSchema({
     fxRatesJson: v.string(),
     /** Theme preference synced for backup/cross-window consistency. */
     theme: v.union(v.literal("system"), v.literal("light"), v.literal("dark")),
+    /** Colour theme synced like `theme`; absent means the default Valeon theme. */
+    colorTheme: v.optional(vColorThemeId),
     /** Opt-in Sandbox / Demo mode using convex-fleet simulated accounts. */
     sandboxMode: v.boolean(),
     /** Keep FleetDeck alive in system tray when window closes. */

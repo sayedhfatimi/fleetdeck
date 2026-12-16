@@ -4,6 +4,7 @@ import {
   DEFAULT_BOOT_TEMPLATES,
   DEFAULT_FX_RATES,
   MVP_PROVIDERS,
+  vColorThemeId,
 } from "./constants";
 import { getFleet } from "./fleet";
 
@@ -96,6 +97,7 @@ export const updateDeckSettings = mutation({
     theme: v.optional(
       v.union(v.literal("system"), v.literal("light"), v.literal("dark")),
     ),
+    colorTheme: v.optional(vColorThemeId),
     sandboxMode: v.optional(v.boolean()),
     closeToTray: v.optional(v.boolean()),
     autoReconcileOnWake: v.optional(v.boolean()),
@@ -132,6 +134,7 @@ export const updateDeckSettings = mutation({
       patch.showConvertedTotals = args.showConvertedTotals;
     if (args.fxRatesJson !== undefined) patch.fxRatesJson = args.fxRatesJson;
     if (args.theme !== undefined) patch.theme = args.theme;
+    if (args.colorTheme !== undefined) patch.colorTheme = args.colorTheme;
     if (args.sandboxMode !== undefined) patch.sandboxMode = args.sandboxMode;
     if (args.closeToTray !== undefined) patch.closeToTray = args.closeToTray;
     if (args.autoReconcileOnWake !== undefined)

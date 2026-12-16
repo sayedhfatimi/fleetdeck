@@ -154,6 +154,28 @@ describe("FleetDeck Convex backend", () => {
     expect(accounts.some((a) => a.id === "sandbox")).toBe(true);
   });
 
+  it("persists the colour theme and rejects an unknown id", async () => {
+    const t = setupTestBackend();
+    await t.mutation(api.settings.ensureInitialized, {});
+
+    const before = await t.query(api.settings.getDeckSettings, {});
+    expect(before.settings?.colorTheme).toBeUndefined();
+
+    await t.mutation(api.settings.updateDeckSettings, { colorTheme: "nord" });
+    const bundle = await t.query(api.settings.getDeckSettings, {});
+    expect(bundle.settings?.colorTheme).toBe("nord");
+    // The mode is a separate preference and stays as it was.
+    expect(bundle.settings?.theme).toBe("system");
+
+    await expect(
+      t.mutation(api.settings.updateDeckSettings, {
+        colorTheme: "nope" as never,
+      }),
+    ).rejects.toThrow();
+    const after = await t.query(api.settings.getDeckSettings, {});
+    expect(after.settings?.colorTheme).toBe("nord");
+  });
+
   it("onEvent stores a notifiable record and survives an unknown server", async () => {
     const t = setupTestBackend();
     await t.mutation(api.settings.ensureInitialized, {});
