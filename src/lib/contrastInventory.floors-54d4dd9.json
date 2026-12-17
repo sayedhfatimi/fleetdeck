@@ -330,5 +330,68 @@
     "ayu light": 4.608,
     "catppuccin light": 4.558,
     "everforest light": 4.578
+  },
+  "table-header": {
+    "dracula light": 5.561,
+    "gruvbox light": 4.548,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.689,
+    "catppuccin light": 4.897,
+    "everforest light": 4.865
+  },
+  "hovered-instance-row-muted": {
+    "dracula light": 5.372,
+    "gruvbox light": 4.585,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.667,
+    "catppuccin light": 4.802,
+    "everforest light": 4.785
+  },
+  "hovered-table-row-muted": {
+    "dracula light": 5.309,
+    "gruvbox light": 4.598,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.659,
+    "catppuccin light": 4.77,
+    "everforest light": 4.758
+  },
+  "empty-state-description": {
+    "dracula light": 5.186,
+    "gruvbox light": 4.624,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.644,
+    "catppuccin light": 4.708,
+    "everforest light": 4.705
+  },
+  "empty-state-description-in-slide-over": {
+    "dracula light": 5.154,
+    "gruvbox light": 4.63,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.64,
+    "catppuccin light": 4.692,
+    "everforest light": 4.692
+  },
+  "hovered-destructive-menu-item": {
+    "dracula light": 3.978,
+    "dracula dark": 3.708,
+    "nord dark": 3.632,
+    "gruvbox light": 6.468,
+    "gruvbox dark": 3.69,
+    "one-dark-pro dark": 4.087,
+    "github light": 4.485,
+    "github dark": 4.414,
+    "solarized light": 3.883,
+    "solarized dark": 3.927,
+    "ayu light": 3.881,
+    "ayu dark": 3.975,
+    "catppuccin light": 3.954,
+    "catppuccin dark": 5.954,
+    "everforest light": 3.905,
+    "everforest dark": 3.673
   }
 }

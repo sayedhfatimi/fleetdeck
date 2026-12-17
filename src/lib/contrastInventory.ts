@@ -574,6 +574,96 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     text: "--uui-text-secondary",
     on: HOVER,
   },
+  // Added in the third review: hovered rows, empty states, hovers
+  {
+    id: "table-header",
+    where: "Table header (CatalogPage.tsx:169, :235, UsagePage.tsx:194)",
+    text: "--uui-text-tertiary",
+    on: PAGE,
+    exempt: { light: 3.86 },
+  },
+  {
+    id: "hovered-instance-row-text",
+    where: "Hovered instance row, name (InstancesPage.tsx:469)",
+    text: "--uui-text-primary",
+    on: { token: "--background", alpha: 0.7, over: CARD },
+  },
+  {
+    id: "hovered-instance-row-secondary",
+    where:
+      "Hovered instance row, IP and rate (InstancesPage.tsx:469 with :506, :509)",
+    text: "--uui-text-secondary",
+    on: { token: "--background", alpha: 0.7, over: CARD },
+  },
+  {
+    id: "hovered-instance-row-muted",
+    where:
+      "Hovered instance row, location and age (InstancesPage.tsx:469 with :485, :493, :517)",
+    text: "--uui-text-tertiary",
+    on: { token: "--background", alpha: 0.7, over: CARD },
+    exempt: { light: 3.94 },
+  },
+  {
+    id: "hovered-table-row-text",
+    where:
+      "Hovered table row, Dashboard, Usage and Catalog (DashboardPage.tsx:444, UsagePage.tsx:226, CatalogPage.tsx:184)",
+    text: "--uui-text-primary",
+    on: { token: "--background", alpha: 0.6, over: CARD },
+  },
+  {
+    id: "hovered-table-row-secondary",
+    where:
+      "Hovered table row, secondary cells (DashboardPage.tsx:467, UsagePage.tsx:231, CatalogPage.tsx:192)",
+    text: "--uui-text-secondary",
+    on: { token: "--background", alpha: 0.6, over: CARD },
+  },
+  {
+    id: "hovered-table-row-muted",
+    where:
+      "Hovered table row, muted cells (DashboardPage.tsx:456, UsagePage.tsx:251, CatalogPage.tsx:196)",
+    text: "--uui-text-tertiary",
+    on: { token: "--background", alpha: 0.6, over: CARD },
+    exempt: { light: 3.97 },
+  },
+  {
+    id: "empty-state-title",
+    where:
+      "Empty state title in a card (Overlay.tsx:234 on :219; InstancesPage.tsx:422)",
+    text: "--foreground",
+    on: { token: "--background", alpha: 0.4, over: CARD },
+  },
+  {
+    id: "empty-state-description",
+    where:
+      "Empty state description in a card (Overlay.tsx:237 on :219; InstancesPage.tsx:422)",
+    text: "--muted-foreground",
+    on: { token: "--background", alpha: 0.4, over: CARD },
+    exempt: { light: 4.02 },
+  },
+  {
+    id: "empty-state-description-in-slide-over",
+    where:
+      "Empty state description in a slide-over (Overlay.tsx:237 on :219; NoProvidersState in AdoptDialog.tsx:122)",
+    text: "--muted-foreground",
+    on: { token: "--background", alpha: 0.4, over: CARD_SOLID },
+    exempt: { light: 4.03 },
+  },
+  {
+    id: "hovered-destructive-menu-item",
+    where:
+      "Hovered, not focused, destructive menu item (dropdown.tsx:127 with :164)",
+    text: "--uui-text-error-primary",
+    on: tint("--uui-bg-error-primary", POPOVER),
+    exempt: { light: 4.11, dark: 3.36 },
+  },
+  {
+    id: "quick-actions-button-hover",
+    where: "Quick actions… button, hovered (AppShell.tsx:237)",
+    text: "--foreground",
+    on: { token: "--card", alpha: 0.7, over: SIDEBAR },
+  },
+  // Not listed: toast descriptions. Sonner draws them in its own fixed
+  // colours, not theme tokens; the lowest is 8.23:1.
 ];
 
 // --- Resolving tokens through the stylesheet ---
