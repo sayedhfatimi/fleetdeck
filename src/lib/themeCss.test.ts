@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { contrastRatio, SELECTED_FILL_BARS, THEME_TOKENS } from "./colorThemes";
+import {
+  contrastRatio,
+  SELECTED_FILL_BARS,
+  THEME_TOKENS,
+  TOOLTIP_EDGE_BARS,
+} from "./colorThemes";
 import VALEON_0_1_2 from "./themeCss.valeon-0.1.2.json";
 
 /**
@@ -172,5 +177,64 @@ describe("placeholder wiring", () => {
     expect(CSS).toMatch(
       /--color-input-placeholder:\s*hsl\(var\(--placeholder\)\);/,
     );
+  });
+});
+
+describe("tooltip edge", () => {
+  const tooltip = readFileSync(
+    path.resolve(process.cwd(), "src/components/base/tooltip/tooltip.tsx"),
+    "utf8",
+  );
+  const ratio = (decls: Decls, a: string, b: string) =>
+    contrastRatio(
+      resolve(decls, decls[`--${a}`] ?? ""),
+      resolve(decls, decls[`--${b}`] ?? ""),
+    );
+  const expectPinned = (bar: number, valeon: number) => {
+    expect(bar).toBeGreaterThanOrEqual(valeon);
+    expect(bar - valeon).toBeLessThan(1e-4);
+  };
+
+  it("draws tooltips on --foreground in light and --sidebar in dark", () => {
+    // tooltipSurface() in colorThemes.ts relies on this.
+    expect(ROOT["--uui-bg-primary-solid"]).toBe("hsl(var(--foreground))");
+    expect(DARK["--uui-bg-primary-solid"]).toBe("hsl(var(--sidebar))");
+  });
+
+  it("leaves Valeon's tooltips without a border (fully transparent)", () => {
+    for (const decls of [ROOT, DARK]) {
+      expect(decls["--tooltip-border"]).toMatch(/\/\s*0$/);
+    }
+  });
+
+  it("records Valeon dark's tooltip and card-edge ratios as the bars", () => {
+    // How far Valeon dark's tooltip (on --sidebar) stands out from the page
+    // and from cards and popovers, and its card border from the card.
+    expectPinned(
+      TOOLTIP_EDGE_BARS.background,
+      ratio(DARK_CASCADE, "sidebar", "background"),
+    );
+    expectPinned(
+      TOOLTIP_EDGE_BARS.card,
+      Math.min(
+        ratio(DARK_CASCADE, "sidebar", "card"),
+        ratio(DARK_CASCADE, "sidebar", "popover"),
+      ),
+    );
+    expectPinned(TOOLTIP_EDGE_BARS.edge, ratio(DARK_CASCADE, "border", "card"));
+  });
+
+  it("maps the Tailwind colour to the tooltip border token", () => {
+    expect(CSS).toMatch(
+      /--color-tooltip-border:\s*hsl\(var\(--tooltip-border\)\);/,
+    );
+  });
+
+  it("draws the border inside the tooltip, so its size doesn't change", () => {
+    const bubble =
+      tooltip.match(/"([^"]*bg-primary-solid[^"]*)"/)?.[1]?.split(/\s+/) ?? [];
+    expect(bubble).toContain("inset-ring");
+    expect(bubble).toContain("inset-ring-tooltip-border");
+    expect(bubble.some((c) => /^border(-|$)/.test(c))).toBe(false);
   });
 });

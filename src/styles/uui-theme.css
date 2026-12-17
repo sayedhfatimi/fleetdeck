@@ -57,6 +57,8 @@
     --brand-text-hover: 145 54% 16%;
     --destructive-text-hover: 0 72% 42%;
     --tooltip-supporting: 145 14% 78%;
+    /* Tooltip border: none in Valeon; themes whose tooltip blends in set one */
+    --tooltip-border: 0 0% 0% / 0;
     --util-brand-100: 145 28% 82%;
     --util-brand-200: 145 24% 74%;
     /* Placeholder text: Valeon's is the muted colour at 75% */
@@ -195,6 +197,7 @@
     --brand-text-hover: 45 62% 72%;
     --destructive-text-hover: 0 62% 68%;
     --tooltip-supporting: 145 10% 72%;
+    --tooltip-border: 0 0% 0% / 0;
     --util-brand-100: 145 16% 19%;
     --util-brand-200: 45 62% 60% / 0.32;
     --placeholder: 145 8% 64% / 0.75;
@@ -337,6 +340,7 @@
   --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
   --color-sidebar-border: hsl(var(--sidebar-border));
   --color-input-placeholder: hsl(var(--placeholder));
+  --color-tooltip-border: hsl(var(--tooltip-border));
 
   /* FleetDeck status tokens */
   --color-status-running: hsl(var(--status-running));
