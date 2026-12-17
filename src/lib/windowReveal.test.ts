@@ -203,4 +203,20 @@ describe("launch wiring", () => {
     expect(lib).toMatch(/fn reveal_main_window\(/);
     expect(lib).toMatch(/generate_handler!\[[\s\S]*reveal_main_window,/);
   });
+
+  it("registers and invokes the background command under one name", () => {
+    const lib = read("src-tauri/src/lib.rs");
+    expect(lib).toMatch(/fn set_window_background\(/);
+    expect(lib).toMatch(/generate_handler!\[[\s\S]*set_window_background,/);
+    expect(read("src/lib/tauri.ts")).toMatch(
+      /invoke\("set_window_background", \{ color \}\)/,
+    );
+  });
+
+  it("starts the background call before React renders", () => {
+    const main = read("src/main.tsx");
+    const prepare = main.indexOf("prepareReveal({");
+    expect(prepare).toBeGreaterThan(-1);
+    expect(prepare).toBeLessThan(main.indexOf("createRoot("));
+  });
 });
