@@ -121,11 +121,12 @@ fn set_window_theme(app: AppHandle, mode: String) {
 }
 
 /// Paints the window and webview background in the page's colour (the active
-/// theme's), so the frame shown before the page paints matches it instead of
-/// `backgroundColor` in tauri.conf.json. The page calls this before anything
-/// can show the window.
+/// theme's), so a frame shown before the page paints matches it instead of
+/// `backgroundColor` in tauri.conf.json or an earlier theme. The page calls
+/// this before anything can show the window, and again on every theme change
+/// (WebKitGTK shows it again when the window is reopened from the tray).
 #[tauri::command]
-fn set_launch_background(app: AppHandle, color: String) -> Result<(), String> {
+fn set_window_background(app: AppHandle, color: String) -> Result<(), String> {
     let parsed = launch_reveal::parse_background(&color)
         .ok_or_else(|| format!("not an opaque #RRGGBB colour: {color}"))?;
     let window = app
@@ -272,7 +273,7 @@ pub fn run() {
             set_close_to_tray,
             update_tray_summary,
             set_window_theme,
-            set_launch_background,
+            set_window_background,
             reveal_main_window,
             read_local_ssh_keys,
             probe_tcp_port,

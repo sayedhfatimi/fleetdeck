@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   applyThemeToRoot,
+  applyThemeToWindow,
   COLOR_THEME_KEY,
   type ColorThemeId,
   getColorTheme,
@@ -11,9 +12,13 @@ import {
   storeColorTheme,
   storeThemeSnapshot,
   type ThemeMode,
-  windowThemeFor,
 } from "@/lib/colorThemes";
-import { setWindowTheme } from "@/lib/tauri";
+import { setWindowBackground, setWindowTheme } from "@/lib/tauri";
+
+const NATIVE_WINDOW = {
+  setTheme: setWindowTheme,
+  setBackground: setWindowBackground,
+};
 
 export type { ThemeMode };
 
@@ -70,7 +75,13 @@ export function useTheme() {
       } catch {
         // ignore storage errors
       }
-      void setWindowTheme(windowThemeFor(theme, nextMode));
+      void applyThemeToWindow(
+        NATIVE_WINDOW,
+        theme,
+        nextMode,
+        variant,
+        (message, err) => console.warn(message, err),
+      );
     },
     [],
   );

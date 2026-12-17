@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyThemeToRoot,
+  applyThemeToWindow,
   COLOR_THEME_IDS,
   COLOR_THEME_KEY,
   COLOR_THEMES,
@@ -32,6 +33,7 @@ import {
   TRANSPARENT,
   themeSnapshot,
   tooltipSurface,
+  windowBackgroundFor,
   windowThemeFor,
 } from "./colorThemes";
 
@@ -455,6 +457,102 @@ function fakeRoot(initial: Record<string, string> = {}) {
     },
   };
 }
+
+describe("applyThemeToWindow", () => {
+  // The native window keeps its own background, which WebKitGTK shows for a
+  // frame before the page paints (reopening from the tray, resizing): it must
+  // follow every theme change, not only the one at launch.
+  function fakeWindow(fail?: "theme" | "background") {
+    const calls: string[] = [];
+    return {
+      calls,
+      win: {
+        setTheme: async (mode: string) => {
+          calls.push(`theme ${mode}`);
+          if (fail === "theme") throw new Error("no theme");
+        },
+        setBackground: async (hex: string) => {
+          calls.push(`background ${hex}`);
+          if (fail === "background") throw new Error("no background");
+        },
+      },
+    };
+  }
+  const warn = () => {};
+
+  it("paints Valeon's background for the variant, and passes the mode", async () => {
+    const { calls, win } = fakeWindow();
+    await applyThemeToWindow(
+      win,
+      getColorTheme("valeon"),
+      "system",
+      "light",
+      warn,
+    );
+    await applyThemeToWindow(
+      win,
+      getColorTheme("valeon"),
+      "system",
+      "dark",
+      warn,
+    );
+    expect(calls).toEqual([
+      "theme system",
+      "background #F2F8F4",
+      "theme system",
+      "background #161D19",
+    ]);
+  });
+
+  it("uses a single-variant theme's only variant and its background", async () => {
+    const { calls, win } = fakeWindow();
+    const nord = getColorTheme("nord");
+    await applyThemeToWindow(win, nord, "light", "dark", warn);
+    expect(calls).toEqual([
+      "theme dark",
+      `background ${nord.variants.dark?.windowBackground}`,
+    ]);
+  });
+
+  it("still sets the background when the theme call fails, and the other way round", async () => {
+    const warned: string[] = [];
+    const record = (message: string) => warned.push(message);
+    const a = fakeWindow("theme");
+    await applyThemeToWindow(
+      a.win,
+      getColorTheme("valeon"),
+      "dark",
+      "dark",
+      record,
+    );
+    expect(a.calls).toEqual(["theme dark", "background #161D19"]);
+    const b = fakeWindow("background");
+    await applyThemeToWindow(
+      b.win,
+      getColorTheme("valeon"),
+      "dark",
+      "dark",
+      record,
+    );
+    expect(b.calls).toEqual(["theme dark", "background #161D19"]);
+    expect(warned).toHaveLength(2);
+  });
+});
+
+describe("windowBackgroundFor", () => {
+  it("is the palette's window background, or Valeon's", () => {
+    expect(windowBackgroundFor(getColorTheme("valeon"), "light")).toBe(
+      "#F2F8F4",
+    );
+    expect(windowBackgroundFor(getColorTheme("valeon"), "dark")).toBe(
+      "#161D19",
+    );
+    const github = getColorTheme("github");
+    expect(windowBackgroundFor(github, "light")).toBe(
+      github.variants.light?.windowBackground,
+    );
+  });
+});
 
 describe("applyThemeToRoot", () => {
   const nord = getColorTheme("nord");
