@@ -61,34 +61,17 @@ export const getResource = query({
 });
 
 /**
- * The declared SSH public keys to offer when opening SSH to a server (see
- * `sshPublicKeysFor`): its own key sets when convex-fleet names them, else a
- * guess from its account; empty when none are known, so ssh behaves as before.
+ * The declared SSH public keys to offer when opening SSH to a server: its own
+ * key sets' (see `sshPublicKeysFor`); empty for a server launched without
+ * key sets or adopted, so ssh runs plain `ssh root@ip`.
  */
 export const sshPublicKeys = query({
   args: { id: v.string() },
   handler: async (ctx, { id }): Promise<string[]> => {
     const { fleet, state } = await getFleet(ctx);
     const server = await fleet.get(ctx, id);
-    if (!server || server.adopted) return [];
-    const inline = fleet.capabilities(server.provider).sshKeys === "inline";
-    // The account's key rows are only needed to guess, when the server names
-    // no key sets.
-    const keyRows =
-      inline || server.keySetNames
-        ? []
-        : (
-            await fleet.list(ctx, {
-              kind: "sshKey",
-              account: server.account,
-              paginationOpts: { numItems: 200, cursor: null },
-            })
-          ).page;
-    return sshPublicKeysFor(server, {
-      inline,
-      keySets: state.keySets,
-      keyRows,
-    });
+    if (!server) return [];
+    return sshPublicKeysFor(server, state.keySets);
   },
 });
 
