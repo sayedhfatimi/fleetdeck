@@ -137,3 +137,16 @@ describe("Valeon's selected-item fill", () => {
     }
   });
 });
+
+describe("placeholder token", () => {
+  // The textarea placeholder was drawn as `text-muted-foreground/75`. Its own
+  // token must render exactly that in Valeon: the muted colour at 75%.
+  it.each([
+    ["light", ROOT],
+    ["dark", DARK_CASCADE],
+  ] as const)("resolves to today's placeholder in %s", (_, decls) => {
+    expect(resolve(decls, decls["--placeholder"] ?? "")).toBe(
+      `${resolve(decls, decls["--muted-foreground"] ?? "")} / 0.75`,
+    );
+  });
+});

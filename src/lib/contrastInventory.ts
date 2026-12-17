@@ -269,8 +269,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
   {
     id: "textarea-placeholder",
     where: "Textarea placeholder (Controls.tsx:266)",
-    text: "--muted-foreground",
-    textAlpha: 0.75,
+    text: "--placeholder",
     on: INPUT,
     exempt: { light: 2.63 },
   },

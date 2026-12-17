@@ -59,6 +59,8 @@
     --tooltip-supporting: 145 14% 78%;
     --util-brand-100: 145 28% 82%;
     --util-brand-200: 145 24% 74%;
+    /* Placeholder text: Valeon's is the muted colour at 75% */
+    --placeholder: 145 15% 45% / 0.75;
 
     /* Untitled UI React semantic colour variables (Light) */
     --uui-bg-primary: hsl(var(--card));
@@ -195,6 +197,7 @@
     --tooltip-supporting: 145 10% 72%;
     --util-brand-100: 145 16% 19%;
     --util-brand-200: 45 62% 60% / 0.32;
+    --placeholder: 145 8% 64% / 0.75;
 
     /* Untitled UI React semantic colour variables (Dark) */
     --uui-bg-primary: hsl(var(--card));
@@ -333,6 +336,7 @@
   --color-sidebar-accent: hsl(var(--sidebar-accent));
   --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
   --color-sidebar-border: hsl(var(--sidebar-border));
+  --color-input-placeholder: hsl(var(--placeholder));
 
   /* FleetDeck status tokens */
   --color-status-running: hsl(var(--status-running));
