@@ -913,9 +913,49 @@ export function applyThemeToRoot(
   for (const [name, value] of Object.entries(cssVarsFor(theme, variant))) {
     root.style.setProperty(name, value);
   }
-  root.style.backgroundColor =
+  root.style.backgroundColor = windowBackgroundFor(theme, variant);
+}
+
+/** A variant's background as hex: the palette's, or Valeon's. */
+export function windowBackgroundFor(
+  theme: ColorTheme,
+  variant: ThemeVariant,
+): string {
+  return (
     theme.variants[variant]?.windowBackground ??
-    VALEON_WINDOW_BACKGROUND[variant];
+    VALEON_WINDOW_BACKGROUND[variant]
+  );
+}
+
+/** The native window calls applying a theme makes (`src/lib/tauri.ts`). */
+export interface NativeWindow {
+  setTheme(mode: ThemeMode): Promise<void>;
+  setBackground(hex: string): Promise<void>;
+}
+
+/**
+ * Applies a theme to the native window: its theme (light, dark or the OS),
+ * and its background, which WebKitGTK shows for a frame before the page
+ * paints (reopening from the tray, resizing). One failing call doesn't stop
+ * the other; failures go to `warn`.
+ */
+export async function applyThemeToWindow(
+  win: NativeWindow,
+  theme: ColorTheme,
+  mode: ThemeMode,
+  variant: ThemeVariant,
+  warn: (message: string, err: unknown) => void,
+): Promise<void> {
+  try {
+    await win.setTheme(windowThemeFor(theme, mode));
+  } catch (err) {
+    warn("Couldn't set the window theme", err);
+  }
+  try {
+    await win.setBackground(windowBackgroundFor(theme, variant));
+  } catch (err) {
+    warn("Couldn't set the window background", err);
+  }
 }
 
 /**

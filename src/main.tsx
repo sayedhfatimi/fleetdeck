@@ -1,6 +1,6 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { revealMainWindow, setLaunchBackground } from "@/lib/tauri";
+import { revealMainWindow, setWindowBackground } from "@/lib/tauri";
 import { cssColorToHex, revealAfterPaint } from "@/lib/windowReveal";
 import { App } from "./App";
 import "./index.css";
@@ -13,7 +13,7 @@ const launchBackground = cssColorToHex(
   getComputedStyle(document.documentElement).backgroundColor,
 );
 const backgroundReady = (
-  launchBackground ? setLaunchBackground(launchBackground) : Promise.resolve()
+  launchBackground ? setWindowBackground(launchBackground) : Promise.resolve()
 ).catch((err) => {
   console.warn("Couldn't set the window background", err);
 });

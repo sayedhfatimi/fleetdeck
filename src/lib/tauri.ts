@@ -119,11 +119,12 @@ export async function setWindowTheme(
 
 /**
  * Paints the desktop window's native background (`#RRGGBB`) in the page's
- * colour, so the frame shown before the page paints matches it.
+ * colour, so a frame shown before the page paints (at launch, reopening
+ * from the tray, resizing) matches it.
  */
-export async function setLaunchBackground(color: string): Promise<void> {
+export async function setWindowBackground(color: string): Promise<void> {
   if (!isTauriRuntime()) return;
-  await invoke("set_launch_background", { color });
+  await invoke("set_window_background", { color });
 }
 
 /** Shows the desktop window, which starts hidden, once the page has painted. */
