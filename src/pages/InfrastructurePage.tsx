@@ -119,7 +119,8 @@ const FIREWALL_PRESETS: readonly FirewallPreset[] = [
  * A resource card's right-click menu: "Refresh from Provider" where
  * convex-fleet would read the row; a plain card otherwise. With text of the
  * card selected, the right-click is left to the app-wide menu, so its Copy
- * stays in reach.
+ * stays in reach. The menu's anchor sits inside the wrapper, so the list's
+ * spacing sees one child per card.
  */
 function ResourceCardMenu({
   resource,
@@ -135,7 +136,8 @@ function ResourceCardMenu({
   const menu = useContextMenu<undefined>();
   if (!canRefresh(resource)) return <>{children}</>;
   const trigger = menu.getTriggerProps(undefined);
-  // Only events from the card itself open the menu.
+  // The open menu renders in a portal, whose events still bubble here
+  // through React: only events from the card itself open it.
   const fromCard = (event: SyntheticEvent<HTMLElement>) =>
     event.currentTarget.contains(event.target as Node);
   const props = {
@@ -151,8 +153,8 @@ function ResourceCardMenu({
     },
   };
   return (
-    <>
-      <div {...props}>{children}</div>
+    <div {...props}>
+      {children}
       <ContextMenuOverlay
         isOpen={menu.isOpen}
         onOpenChange={menu.setOpen}
@@ -167,7 +169,7 @@ function ResourceCardMenu({
           Refresh from Provider
         </Dropdown.Item>
       </ContextMenuOverlay>
-    </>
+    </div>
   );
 }
 
