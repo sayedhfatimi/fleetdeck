@@ -1,8 +1,11 @@
 /**
- * The desktop window starts hidden (`"visible": false` in tauri.conf.json),
- * so it never shows the native background before the page paints. The page
- * reveals it once it has painted; the Rust host shows it anyway after a few
- * seconds if this never runs.
+ * The desktop window starts hidden (`"visible": false` in tauri.conf.json).
+ * The page first paints the native window and webview background in its own
+ * colour, then reveals the window once it has painted; the Rust host shows
+ * it anyway after a few seconds if this never runs. The background matters
+ * because WebKitGTK runs no animation frames in a never-shown window and
+ * shows the native background for a frame or more after show(), before the
+ * page paints.
  */
 
 /**
@@ -43,4 +46,24 @@ export function revealAfterPaint(deps: RevealDeps): () => void {
   });
   timer = deps.setTimer(finish, REVEAL_TIMEOUT_MS);
   return stop;
+}
+
+/**
+ * A computed CSS colour (`rgb(r, g, b)`, or `rgba(...)` with alpha 1) as
+ * `#RRGGBB`, for the native window background; `null` when it isn't opaque.
+ */
+export function cssColorToHex(value: string): string | null {
+  const m = value
+    .trim()
+    .match(
+      /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+)\s*)?\)$/,
+    );
+  if (!m) return null;
+  if (m[4] !== undefined && Number(m[4]) !== 1) return null;
+  const channels = [m[1], m[2], m[3]].map(Number);
+  if (channels.some((c) => c > 255)) return null;
+  return `#${channels
+    .map((c) => c.toString(16).padStart(2, "0"))
+    .join("")
+    .toUpperCase()}`;
 }

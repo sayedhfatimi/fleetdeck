@@ -2,7 +2,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { REVEAL_TIMEOUT_MS, revealAfterPaint } from "./windowReveal";
+import {
+  cssColorToHex,
+  REVEAL_TIMEOUT_MS,
+  revealAfterPaint,
+} from "./windowReveal";
 
 /** Fake frame and timer queues the test advances by hand. */
 function fakeClock() {
@@ -85,6 +89,22 @@ describe("revealAfterPaint", () => {
   });
 });
 
+describe("cssColorToHex", () => {
+  it("turns a computed rgb() colour into #RRGGBB", () => {
+    expect(cssColorToHex("rgb(242, 248, 244)")).toBe("#F2F8F4");
+    expect(cssColorToHex("rgb(22,29,25)")).toBe("#161D19");
+    expect(cssColorToHex("rgba(40, 42, 54, 1)")).toBe("#282A36");
+  });
+
+  it("gives null for a colour that isn't opaque or isn't rgb()", () => {
+    expect(cssColorToHex("rgba(0, 0, 0, 0)")).toBeNull();
+    expect(cssColorToHex("rgba(10, 10, 10, 0.5)")).toBeNull();
+    expect(cssColorToHex("transparent")).toBeNull();
+    expect(cssColorToHex("")).toBeNull();
+    expect(cssColorToHex("rgb(300, 0, 0)")).toBeNull();
+  });
+});
+
 describe("launch wiring", () => {
   const read = (file: string) =>
     readFileSync(path.resolve(process.cwd(), file), "utf8");
@@ -102,6 +122,23 @@ describe("launch wiring", () => {
     const main = read("src/main.tsx");
     expect(main).toMatch(/revealAfterPaint\(/);
     expect(read("src/lib/tauri.ts")).toMatch(/invoke\("reveal_main_window"\)/);
+  });
+
+  it("paints the native background in the page's colour before revealing", () => {
+    // WebKitGTK shows the native background for a frame or more after
+    // show(), before the page paints: it must be the page's colour.
+    const main = read("src/main.tsx");
+    const setAt = main.indexOf("setLaunchBackground(");
+    expect(setAt).toBeGreaterThan(-1);
+    expect(setAt).toBeLessThan(main.indexOf("createRoot("));
+    expect(main).toMatch(
+      /backgroundReady[\s\S]*\.then\(\(\) => revealMainWindow\(\)\)/,
+    );
+    expect(read("src/lib/tauri.ts")).toMatch(
+      /invoke\("set_launch_background", \{ color \}\)/,
+    );
+    const lib = read("src-tauri/src/lib.rs");
+    expect(lib).toMatch(/generate_handler!\[[\s\S]*set_launch_background,/);
   });
 
   it("registers the reveal command in the Rust host", () => {
