@@ -20,8 +20,9 @@ export function canRefresh(
 }
 
 /**
- * Runs a refresh and reports it as a toast: that the provider read started,
- * or why it didn't (nothing to read, or the call failed).
+ * Runs a refresh and reports it as a toast: that a provider read was asked for
+ * (convex-fleet skips a repeat while one is queued, so it says no more), or
+ * why not (nothing to read, or the call failed).
  */
 export async function refreshWithToast(
   run: () => Promise<RefreshResult>,
@@ -39,6 +40,6 @@ export async function refreshWithToast(
     sink.error(`Couldn't refresh ${name}: ${result.reason}`);
     return false;
   }
-  sink.success(`Refreshing ${name} from the provider`);
+  sink.success(`Refresh of ${name} requested from the provider`);
   return true;
 }
