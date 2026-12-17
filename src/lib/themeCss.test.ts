@@ -139,7 +139,7 @@ describe("Valeon's selected-item fill", () => {
 });
 
 describe("placeholder token", () => {
-  // The textarea placeholder was drawn as `text-muted-foreground/75`. Its own
+  // The textarea placeholder was drawn in the muted colour at 75% opacity. Its own
   // token must render exactly that in Valeon: the muted colour at 75%.
   it.each([
     ["light", ROOT],
