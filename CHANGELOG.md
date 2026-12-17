@@ -6,7 +6,7 @@
 
 - Open SSH and Copy SSH command offer exactly the key sets a server was launched with, so another server's keys are no longer tried first and can't lock you out. A server launched without key sets, like one you adopted, now connects with a plain `ssh root@<ip>` instead of FleetDeck guessing which key sets it has.
 - Without a public boot callback URL, new servers no longer get a boot deadline, so FleetDeck stops recording a "didn't report its boot" event for every server. A server launched before this update can still record it once. With a public callback URL set, nothing changes.
-- FleetDeck no longer flashes a dark window at launch under a light theme: the window opens in the theme's own background and appears once the app has drawn itself.
+- FleetDeck no longer flashes a dark window at launch under a light theme: the window now opens in the theme's own background.
 - Right-click menus on server rows and Infrastructure cards open at the cursor; they used to appear some way below and to the right of it.
 - Tooltips have a thin border in themes where they would otherwise blend into the page or cards: Nord, One Dark Pro, Solarized dark, Ayu dark and Catppuccin Mocha. Valeon is unchanged.
 - The colour swatches in the theme picker have a visible outline on dark backgrounds, so Valeon's dark green no longer disappears.
