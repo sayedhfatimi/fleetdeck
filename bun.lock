@@ -5,7 +5,7 @@
     "": {
       "name": "fleetdeck",
       "dependencies": {
-        "@sayedhfatimi/convex-fleet": "^0.4.0",
+        "@sayedhfatimi/convex-fleet": "^0.5.0",
         "@tauri-apps/api": "^2.9.0",
         "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
         "@tauri-apps/plugin-notification": "^2.3.0",
@@ -176,7 +176,7 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.2", "", {}, "sha512-9r1cDtD0TxNBF9lVoW3Xj29xy+K+6581w4SN++wpqCDp+PG7i6hL1iU6H3pxy0ULkApALahn4s8uvN/AsKAIWA=="],
 
-    "@sayedhfatimi/convex-fleet": ["@sayedhfatimi/convex-fleet@0.4.0", "", { "dependencies": { "@convex-dev/workpool": "^0.5.1", "aws4fetch": "1.0.20", "convex-helpers": "^0.1.138" }, "peerDependencies": { "convex": "^1.51.1" } }, "sha512-MCzb7Ew1D8EzBj+JMGkg8olXktgpkev8mrKQf/upDNpfA+oaUnflNwW3TMjue/caLq11866KHp5tFPz8zv7Atw=="],
+    "@sayedhfatimi/convex-fleet": ["@sayedhfatimi/convex-fleet@0.5.0", "", { "dependencies": { "@convex-dev/workpool": "^0.5.1", "aws4fetch": "1.0.20", "convex-helpers": "^0.1.138" }, "peerDependencies": { "convex": "^1.51.1" } }, "sha512-o8BkotTBuf/ysqecVCyncJc5IG88fml7crCJASnUnq1UmaFgnqEE+Nh4L9WNya8CkdbiuG5OBDQzpGbGq/n4XA=="],
 
     "@swc/helpers": ["@swc/helpers@0.5.24", "", {}, "sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg=="],
 
