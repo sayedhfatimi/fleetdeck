@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import type { Key, PopoverProps } from "react-aria-components";
+import { createPortal } from "react-dom";
 import { cx } from "@/utils/cx";
 import { Dropdown } from "./dropdown";
 
@@ -108,14 +109,23 @@ export function ContextMenuOverlay({
   popoverProps,
   children,
 }: ContextMenuOverlayProps) {
+  // The anchor is a fixed box at the cursor. It renders into document.body:
+  // under an ancestor with a transform (the pages' `fd-page-in` animation
+  // keeps one, fill-mode both), `fixed` would be relative to that ancestor
+  // and the menu would open away from the cursor.
+  const anchor = (
+    <div
+      ref={anchorRef}
+      aria-hidden="true"
+      className="pointer-events-none fixed z-[80] size-0"
+      style={{ left: point.x, top: point.y }}
+    />
+  );
   return (
     <>
-      <div
-        ref={anchorRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed z-[80] size-0"
-        style={{ left: point.x, top: point.y }}
-      />
+      {typeof document === "undefined"
+        ? anchor
+        : createPortal(anchor, document.body)}
       <Dropdown.Popover
         {...popoverProps}
         triggerRef={anchorRef}
