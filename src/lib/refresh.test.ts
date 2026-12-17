@@ -6,7 +6,7 @@ function fakeSink() {
 }
 
 describe("refreshWithToast", () => {
-  it("says the read started when convex-fleet queued it", async () => {
+  it("says a read was requested when convex-fleet took the refresh", async () => {
     const sink = fakeSink();
     const ok = await refreshWithToast(
       async () => ({ queued: true }),
@@ -15,7 +15,7 @@ describe("refreshWithToast", () => {
     );
     expect(ok).toBe(true);
     expect(sink.success).toHaveBeenCalledWith(
-      "Refreshing web-1 from the provider",
+      "Refresh of web-1 requested from the provider",
     );
     expect(sink.error).not.toHaveBeenCalled();
   });
