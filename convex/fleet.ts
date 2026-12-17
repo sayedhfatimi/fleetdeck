@@ -64,7 +64,10 @@ export const readFleetId = internalQuery({
   },
 });
 
-function buildFleetFromState(state: HydratedDeckState): Fleet {
+/**
+ * The `Fleet` options FleetDeck's live tables declare. Exported for tests.
+ */
+export function fleetOptionsFromState(state: HydratedDeckState): FleetOptions {
   const settings = state.settings;
   const providerById = new Map(state.providers.map((p) => [p.accountId, p]));
 
@@ -108,12 +111,6 @@ function buildFleetFromState(state: HydratedDeckState): Fleet {
     };
   });
 
-  const siteBase = (
-    settings?.bootCallbackUrl?.trim() ||
-    process.env.CONVEX_SITE_URL ||
-    "http://127.0.0.1:3211"
-  ).replace(/\/+$/, "");
-
   const localSiteBase = (
     process.env.CONVEX_SITE_URL || "http://127.0.0.1:3211"
   ).replace(/\/+$/, "");
@@ -127,9 +124,16 @@ function buildFleetFromState(state: HydratedDeckState): Fleet {
     });
   }
 
-  const bootUrlBase = siteBase.endsWith("/fleet/booted")
-    ? siteBase
-    : `${siteBase}/fleet/booted`;
+  // The booted signal needs a URL the servers can reach: only a public
+  // callback URL (a tunnel) is one. Without it no `bootUrlBase` is declared,
+  // so convex-fleet makes no boot token or deadline and never raises
+  // `bootMissed`; readiness is checked by SSH probe or a refresh instead.
+  const publicBase = settings?.bootCallbackUrl?.trim().replace(/\/+$/, "");
+  const bootUrlBase = publicBase
+    ? publicBase.endsWith("/fleet/booted")
+      ? publicBase
+      : `${publicBase}/fleet/booted`
+    : undefined;
 
   const retention =
     settings?.retentionRows || settings?.retentionSweep
@@ -141,7 +145,7 @@ function buildFleetFromState(state: HydratedDeckState): Fleet {
         }
       : undefined;
 
-  const options: FleetOptions = {
+  return {
     fleetId: settings?.fleetId ?? "",
     accounts,
     regions: state.regions.map((r) => ({
@@ -165,11 +169,15 @@ function buildFleetFromState(state: HydratedDeckState): Fleet {
       grace: settings?.sweepGrace ?? "1h",
     },
     ...(retention ? { retention } : {}),
+    // Kept without a callback URL: a server given a token while one was
+    // declared is armed with the current setting once it becomes `created`.
     bootDeadline: settings?.bootDeadline ?? "15m",
-    bootUrlBase,
+    ...(bootUrlBase ? { bootUrlBase } : {}),
   };
+}
 
-  return new Fleet(components.fleet, options);
+function buildFleetFromState(state: HydratedDeckState): Fleet {
+  return new Fleet(components.fleet, fleetOptionsFromState(state));
 }
 
 /**
@@ -237,6 +245,8 @@ export const vaultCredentials = internalAction({
 /**
  * Renders the user-selected cloud-init template and optionally appends the
  * single-use bootToken callback when a public Tier-2 bootCallbackUrl is set.
+ * Without one convex-fleet passes `null` boot args (no `bootUrlBase`), and
+ * nothing is appended.
  */
 export const renderBootScript = internalQuery({
   args: bootScriptArgs,
@@ -268,8 +278,13 @@ export const renderBootScript = internalQuery({
       script = "#cloud-config\npackage_update: false\n";
     }
 
-    // Only emit a callback when the user configured a reachable public tunnel URL.
-    if (settings?.bootCallbackUrl?.trim()) {
+    // Only emit a callback when the user configured a reachable public tunnel
+    // URL and the server was given somewhere to send its token.
+    if (
+      settings?.bootCallbackUrl?.trim() &&
+      args.bootedUrl !== null &&
+      args.bootToken !== null
+    ) {
       const callbackCmd = `curl -fsS -X POST "${args.bootedUrl}" -H "Authorization: Bearer ${args.bootToken}" -H "Content-Type: application/json" -d '{}'`;
       if (script.trimStart().startsWith("#cloud-config")) {
         if (/\bruncmd:\s*/.test(script)) {
@@ -286,12 +301,15 @@ export const renderBootScript = internalQuery({
   },
 });
 
+/**
+ * Answers `/fleet/booted`. Its handler only checks a token and raises
+ * `booted`, so it declares no `bootUrlBase` of its own.
+ */
 export const bootedFleet = new Fleet(components.fleet, {
   fleetId: "",
   accounts: MVP_PROVIDERS.map((p) => ({ id: p.id, provider: p.provider })),
   credentials: { action: internal.fleet.vaultCredentials },
   onEvent: internal.fleet.onEvent,
-  bootUrlBase: "http://127.0.0.1:3211/fleet/booted",
 });
 
 /**
