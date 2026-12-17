@@ -53,6 +53,7 @@ import {
   isGone,
   visibleInRegister,
 } from "@/lib/resourceActions";
+import { yieldingToSelection } from "@/lib/selection";
 import { probeTcpPort } from "@/lib/tauri";
 
 export function InstancesPage({
@@ -93,6 +94,15 @@ export function InstancesPage({
   const [probing, setProbing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
+  // With text of a row selected, a right-click goes to the app-wide menu
+  // (Copy) instead of the row's own.
+  const rowTrigger = (srv: ResourceInfo) => {
+    const props = rowMenu.getTriggerProps(srv);
+    return {
+      ...props,
+      onContextMenu: yieldingToSelection(props.onContextMenu),
+    };
+  };
 
   const ssh = useServerSsh();
 
@@ -478,7 +488,7 @@ export function InstancesPage({
                 {servers.map((srv) => (
                   <tr
                     key={srv.id}
-                    {...rowMenu.getTriggerProps(srv)}
+                    {...rowTrigger(srv)}
                     onClick={() => {
                       setSelectedId(srv.id);
                       setSshReachable(null);

@@ -18,3 +18,20 @@ export function hasSelectionWithin(
   const inside = (node: unknown) => node != null && el.contains(node as never);
   return inside(selection.anchorNode) || inside(selection.focusNode);
 }
+
+/**
+ * Wraps a row's or card's own right-click handler so that, with text of the
+ * element selected, it does nothing: the event goes on, unprevented, to the
+ * app-wide menu, whose Copy copies the selection.
+ */
+export function yieldingToSelection<
+  E extends { currentTarget: { contains(node: never): boolean } },
+>(
+  onContextMenu: (event: E) => void,
+  getSelection: () => SelectionLike | null = () => window.getSelection(),
+): (event: E) => void {
+  return (event) => {
+    if (hasSelectionWithin(getSelection(), event.currentTarget)) return;
+    onContextMenu(event);
+  };
+}

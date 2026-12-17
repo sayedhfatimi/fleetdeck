@@ -44,7 +44,7 @@ import {
 } from "@/lib/providerCatalog";
 import { canRefresh, refreshWithToast } from "@/lib/refresh";
 import { canCreateReservedIp } from "@/lib/reservedIp";
-import { hasSelectionWithin } from "@/lib/selection";
+import { yieldingToSelection } from "@/lib/selection";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
 type InfraTab = "keys" | "firewalls" | "ips" | "images";
@@ -142,13 +142,9 @@ function ResourceCardMenu({
   const fromCard = (event: SyntheticEvent<HTMLElement>) =>
     event.currentTarget.contains(event.target as Node);
   const props = {
-    onContextMenu: (event: MouseEvent<HTMLElement>) => {
-      if (!fromCard(event)) return;
-      if (hasSelectionWithin(window.getSelection(), event.currentTarget)) {
-        return;
-      }
-      trigger.onContextMenu(event);
-    },
+    onContextMenu: yieldingToSelection((event: MouseEvent<HTMLElement>) => {
+      if (fromCard(event)) trigger.onContextMenu(event);
+    }),
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
       if (fromCard(event)) trigger.onKeyDown(event);
     },
