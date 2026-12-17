@@ -4,15 +4,16 @@
 
 ### Fixed
 
-- Open SSH and Copy SSH command offer exactly the key sets a server was launched with, so another server's keys are no longer tried first and can't lock you out. Servers launched without key sets work as before, and adopted servers still connect with a plain `ssh root@<ip>`.
+- Open SSH and Copy SSH command offer exactly the key sets a server was launched with, so another server's keys are no longer tried first and can't lock you out. A server launched without key sets, like one you adopted, now connects with a plain `ssh root@<ip>` instead of FleetDeck guessing from the key sets on its account.
 - Without a public boot callback URL, new servers no longer get a boot deadline, so FleetDeck stops recording a "didn't report its boot" event for every server. A server launched before this update can still record it once. With a public callback URL set, nothing changes.
 - FleetDeck no longer shows a dark window at launch when a light theme is in use: the window appears once the app has drawn itself.
 - Tooltips have a thin border in themes where they would otherwise blend into the page or cards: Nord, One Dark Pro, Solarized dark, Ayu dark and Catppuccin Mocha. Valeon is unchanged.
 - The colour swatches in the theme picker have a visible outline on dark backgrounds, so Valeon's dark green no longer disappears.
+- With text selected in a server row (Instances and Dashboard) or on a reserved IP or image card, right-click opens the app's menu with Copy instead of the row's own menu.
 
 ### Added
 
-- "Refresh from Provider" on servers, reserved IPs and images: right-click a row, or use the button in the instance details or on the card, to ask the cloud provider for that resource's current state now. A notification confirms the request or says why it couldn't be made. With text selected on a card, right-click still offers Copy.
+- "Refresh from Provider" on servers, reserved IPs and images: right-click a row, or use the button in the instance details or on the card, to ask the cloud provider for that resource's current state now. A notification confirms the request or says why it couldn't be made.
 
 ### Changed
 
