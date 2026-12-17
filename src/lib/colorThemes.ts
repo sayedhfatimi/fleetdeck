@@ -383,7 +383,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#504945", // dark2
         secondaryForeground: "#D5C4A1", // light2
         muted: "#3C3836", // dark1
-        mutedForeground: "30 12.1% 71%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
+        mutedForeground: "30 12.1% 73%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
         border: "#504945", // dark2
         primary: "#FE8019", // bright_orange
         primaryForeground: "#282828",
