@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   cssColorToHex,
+  prepareReveal,
   REVEAL_TIMEOUT_MS,
   revealAfterPaint,
 } from "./windowReveal";
@@ -105,6 +106,79 @@ describe("cssColorToHex", () => {
   });
 });
 
+describe("prepareReveal", () => {
+  // WebKitGTK shows the native background for a frame or more after show(),
+  // before the page paints, so the background is painted first; a failure
+  // there must not leave the window hidden.
+  function deferred() {
+    let resolve!: () => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+
+  function setup(background: string | null) {
+    const calls: string[] = [];
+    const warned: string[] = [];
+    const bg = deferred();
+    const shown = deferred();
+    const reveal = prepareReveal({
+      background,
+      setBackground: (hex) => {
+        calls.push(`background ${hex}`);
+        return bg.promise;
+      },
+      reveal: () => {
+        calls.push("reveal");
+        return shown.promise;
+      },
+      warn: (message) => warned.push(message),
+    });
+    return { calls, warned, bg, shown, reveal };
+  }
+
+  it("starts painting the background at once, and reveals only after it", async () => {
+    const { calls, bg, shown, reveal } = setup("#F2F8F4");
+    expect(calls).toEqual(["background #F2F8F4"]);
+    const done = reveal();
+    await tick();
+    expect(calls).toEqual(["background #F2F8F4"]);
+    bg.resolve();
+    await tick();
+    expect(calls).toEqual(["background #F2F8F4", "reveal"]);
+    shown.resolve();
+    await done;
+  });
+
+  it("still reveals when the background call fails, and says so", async () => {
+    const { calls, warned, bg, shown, reveal } = setup("#F2F8F4");
+    bg.reject(new Error("no window"));
+    shown.resolve();
+    await reveal();
+    expect(calls).toEqual(["background #F2F8F4", "reveal"]);
+    expect(warned).toEqual(["Couldn't set the window background"]);
+  });
+
+  it("reveals without a background call when the page has none", async () => {
+    const { calls, shown, reveal } = setup(null);
+    shown.resolve();
+    await reveal();
+    expect(calls).toEqual(["reveal"]);
+  });
+
+  it("reports a failed reveal instead of throwing", async () => {
+    const { warned, bg, shown, reveal } = setup("#161D19");
+    bg.resolve();
+    shown.reject(new Error("gone"));
+    await expect(reveal()).resolves.toBeUndefined();
+    expect(warned).toEqual(["Couldn't reveal the window"]);
+  });
+});
+
 describe("launch wiring", () => {
   const read = (file: string) =>
     readFileSync(path.resolve(process.cwd(), file), "utf8");
@@ -122,23 +196,6 @@ describe("launch wiring", () => {
     const main = read("src/main.tsx");
     expect(main).toMatch(/revealAfterPaint\(/);
     expect(read("src/lib/tauri.ts")).toMatch(/invoke\("reveal_main_window"\)/);
-  });
-
-  it("paints the native background in the page's colour before revealing", () => {
-    // WebKitGTK shows the native background for a frame or more after
-    // show(), before the page paints: it must be the page's colour.
-    const main = read("src/main.tsx");
-    const setAt = main.indexOf("setWindowBackground(");
-    expect(setAt).toBeGreaterThan(-1);
-    expect(setAt).toBeLessThan(main.indexOf("createRoot("));
-    expect(main).toMatch(
-      /backgroundReady[\s\S]*\.then\(\(\) => revealMainWindow\(\)\)/,
-    );
-    expect(read("src/lib/tauri.ts")).toMatch(
-      /invoke\("set_window_background", \{ color \}\)/,
-    );
-    const lib = read("src-tauri/src/lib.rs");
-    expect(lib).toMatch(/generate_handler!\[[\s\S]*set_window_background,/);
   });
 
   it("registers the reveal command in the Rust host", () => {

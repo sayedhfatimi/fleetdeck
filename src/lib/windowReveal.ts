@@ -67,3 +67,38 @@ export function cssColorToHex(value: string): string | null {
     .join("")
     .toUpperCase()}`;
 }
+
+export interface PrepareRevealDeps {
+  /** The page's background as `#RRGGBB`, or `null` if it has none. */
+  background: string | null;
+  setBackground: (hex: string) => Promise<void>;
+  reveal: () => Promise<void>;
+  warn: (message: string, err: unknown) => void;
+}
+
+/**
+ * Starts painting the native window background in the page's colour now,
+ * and returns the reveal to call once the page has painted. The reveal waits
+ * for the background (WebKitGTK shows it for a frame before the page
+ * paints), still runs if that call fails, and reports failures to `warn`
+ * rather than throwing.
+ */
+export function prepareReveal(deps: PrepareRevealDeps): () => Promise<void> {
+  let started: Promise<void>;
+  try {
+    started = deps.background
+      ? deps.setBackground(deps.background)
+      : Promise.resolve();
+  } catch (err) {
+    started = Promise.reject(err);
+  }
+  const backgroundReady = started.catch((err) => {
+    deps.warn("Couldn't set the window background", err);
+  });
+  return () =>
+    backgroundReady
+      .then(() => deps.reveal())
+      .catch((err) => {
+        deps.warn("Couldn't reveal the window", err);
+      });
+}
