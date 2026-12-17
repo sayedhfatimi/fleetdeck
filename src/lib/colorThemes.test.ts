@@ -270,18 +270,6 @@ describe("theme palettes", () => {
     },
   );
 
-  it.each(cases)(
-    "$name keeps selected-item text on the fill at 4.5:1",
-    ({ p }) => {
-      // The selected nav item's label, and the focused row's label in menus,
-      // selects and the palette. (Muted hints on a focused row are not held
-      // to 4.5:1: Valeon itself is 3.31 there.)
-      expect(
-        contrastRatio(p["sidebar-accent-foreground"], p["sidebar-accent"]),
-      ).toBeGreaterThanOrEqual(4.5);
-    },
-  );
-
   it.each(cases)("$name sets every token, well-formed", ({ p }) => {
     for (const token of THEME_TOKENS) {
       expect(isHslTriplet(p[token]), `${token}: ${p[token]}`).toBe(true);

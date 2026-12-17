@@ -296,6 +296,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#ECE9DF",
         charts: ["#644AC9", "#A3144D", "#036A96", "#14710A", "#A34D14"],
         ...STATUS_LIGHT,
+        statusPending: "200 53% 34%", // FleetDeck 200 53% 35%: lightness only, for 4.5:1
         statusRunning: "123 46% 32%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
       }),
       dark: buildPalette("dark", {
@@ -305,7 +306,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#424450", // background lighter
         secondaryForeground: "#F8F8F2",
         muted: "#343746", // background light
-        mutedForeground: "225.5 26.6% 67%", // comment #6272A4 (L 51.4%): lightness only, for 4.5:1
+        mutedForeground: "225.5 26.6% 76%", // comment #6272A4 (L 51.4%): lightness only, for 4.5:1
         border: "#44475A", // selection
         primary: "#BD93F9", // purple
         primaryForeground: "#282A36",
@@ -314,6 +315,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#21222C", // background dark
         charts: ["#BD93F9", "#FF79C6", "#8BE9FD", "#50FA7B", "#FFB86C"],
         ...STATUS_DARK,
+        statusPending: "200 52% 70%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+        statusRunning: "148 48% 60%", // FleetDeck 148 48% 55%: lightness only, for 4.5:1
       }),
     },
   },
@@ -333,7 +336,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#434C5E", // nord2
         secondaryForeground: "#E5E9F0", // nord5
         muted: "#3B4252", // nord1
-        mutedForeground: "220 16.5% 70%", // nord3 #4C566A (L 35.7%): lightness only, for 4.5:1
+        mutedForeground: "220 16.5% 78%", // nord3 #4C566A (L 35.7%): lightness only, for 4.5:1
         border: "#434C5E", // nord2
         primary: "#88C0D0", // nord8
         primaryForeground: "#2E3440",
@@ -342,7 +345,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#2E3440",
         charts: ["#88C0D0", "#A3BE8C", "#EBCB8B", "#B48EAD", "#D08770"],
         ...STATUS_DARK,
-        statusPending: "200 52% 66%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+        statusRunning: "148 48% 70%", // FleetDeck 148 48% 55%: lightness only, for 4.5:1
+        statusPending: "200 52% 77%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
       }),
     },
   },
@@ -379,7 +383,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#504945", // dark2
         secondaryForeground: "#D5C4A1", // light2
         muted: "#3C3836", // dark1
-        mutedForeground: "30 12.1% 63%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
+        mutedForeground: "30 12.1% 71%", // gray #928374 (L 51.4%): lightness only, for 4.5:1
         border: "#504945", // dark2
         primary: "#FE8019", // bright_orange
         primaryForeground: "#282828",
@@ -388,7 +392,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#1D2021", // dark0_hard
         charts: ["#FE8019", "#B8BB26", "#83A598", "#D3869B", "#FABD2F"],
         ...STATUS_DARK,
-        statusPending: "200 52% 60%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+        statusRunning: "148 48% 61%", // FleetDeck 148 48% 55%: lightness only, for 4.5:1
+        statusPending: "200 52% 70%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
       }),
     },
   },
@@ -408,7 +413,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#2C313A", // list.hoverBackground
         secondaryForeground: "#ABB2BF",
         muted: "#2C313A",
-        mutedForeground: "220 6.2% 59%", // comment #7F848E (L 52.7%): lightness only, for 4.5:1
+        mutedForeground: "220 6.2% 71%", // comment #7F848E (L 52.7%): lightness only, for 4.5:1
         border: "#3E4452", // panel.border
         primary: "#61AFEF", // blue
         primaryForeground: "#282C34",
@@ -417,6 +422,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#21252B", // sideBar.background
         charts: ["#61AFEF", "#98C379", "#E5C07B", "#C678DD", "#56B6C2"],
         ...STATUS_DARK,
+        statusPending: "200 52% 62%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
       }),
     },
   },
@@ -452,7 +458,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#2A313C", // button.secondaryBackground
         secondaryForeground: "#F0F6FC",
         muted: "#151B23",
-        mutedForeground: "#9198A1", // descriptionForeground
+        mutedForeground: "213.8 7.8% 64%", // descriptionForeground #9198A1 (L 60%): lightness only, for 4.5:1
         border: "#3D444D", // panel.border
         primary: "#4493F8", // textLink.foreground
         primaryForeground: "#0D1117",
@@ -476,9 +482,9 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#FDF6E3", // base3
         card: "#FDF6E3", // base3
-        foreground: "196 12.9% 36%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
+        foreground: "196 12.9% 28%", // base00 #657B83 (L 45.5%): lightness only, for 4.5:1
         secondary: "#EEE8D5", // base2
-        secondaryForeground: "#586E75", // base01
+        secondaryForeground: "194.5 14.1% 36%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
         muted: "#EEE8D5", // base2
         mutedForeground: "180 6.9% 42%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
         border: mix("#EEE8D5", "#93A1A1", 0.3), // base2 toward base1
@@ -493,11 +499,11 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       dark: buildPalette("dark", {
         background: "#002B36", // base03
         card: "#073642", // base02
-        foreground: "186.3 8.3% 58%", // base0 #839496 (L 55.1%): lightness only, for 4.5:1
+        foreground: "186.3 8.3% 69%", // base0 #839496 (L 55.1%): lightness only, for 4.5:1
         secondary: "#073642", // base02
-        secondaryForeground: "#93A1A1", // base1
+        secondaryForeground: "180 6.9% 65%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
         muted: "#073642", // base02
-        mutedForeground: "194.5 14.1% 59%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
+        mutedForeground: "194.5 14.1% 69%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
         border: mix("#073642", "#586E75", 0.3), // base02 toward base01
         primary: "204.8 69.4% 65%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
         primaryForeground: "#002B36",
@@ -506,6 +512,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#073642", // base02
         charts: ["#268BD2", "#859900", "#B58900", "#D33682", "#2AA198"],
         ...STATUS_DARK,
+        statusPending: "200 52% 65%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
       }),
     },
   },
@@ -522,7 +529,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#FCFCFC", // editor.background
         card: "#FAFAFA", // editorWidget.background
-        foreground: "#5C6166", // editor.foreground #020a12a3 on background
+        foreground: "210 5.2% 32%", // editor.foreground #020a12a3 composited: #5C6166 (L 38%): lightness only, for 4.5:1
         secondary: "#E8EAED", // list.hoverBackground #6b7d8f24 on background
         secondaryForeground: "#5C6166",
         muted: "#F8F9FA", // sideBar.background
@@ -543,7 +550,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#1E242F", // list.hoverBackground #47526640 on background
         secondaryForeground: "#BFBDB6",
         muted: "#141821",
-        mutedForeground: "222.6 14.4% 54%", // descriptionForeground #c4d6fe6b on background #5C657B (L 42.2%): lightness only, for 4.5:1
+        mutedForeground: "222.6 14.4% 66%", // descriptionForeground #c4d6fe6b on background #5C657B (L 42.2%): lightness only, for 4.5:1
         border: "#1B1F29", // panel.border
         primary: "#E6B450", // button.background, focusBorder
         primaryForeground: "40.2 53.2% 24%", // button.foreground #765B24 (L 30.2%): lightness only, for 4.5:1
@@ -566,9 +573,9 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#EFF1F5", // base
         card: "#E6E9EF", // mantle
-        foreground: "#4C4F69", // text
+        foreground: "233.8 16% 30%", // text #4C4F69 (L 35.5%): lightness only, for 4.5:1
         secondary: "#CCD0DA", // surface0
-        secondaryForeground: "#5C5F77", // subtext1
+        secondaryForeground: "233.3 12.8% 39%", // subtext1 #5C5F77 (L 41.4%): lightness only, for 4.5:1
         muted: "#E6E9EF", // mantle
         mutedForeground: "232.8 10.4% 44%", // subtext0 #6C6F85 (L 47.3%): lightness only, for 4.5:1
         border: "#BCC0CC", // surface1
@@ -579,6 +586,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#DCE0E8", // crust
         charts: ["#8839EF", "#1E66F5", "#40A02B", "#FE640B", "#179299"],
         ...STATUS_LIGHT,
+        statusPending: "200 53% 33%", // FleetDeck 200 53% 35%: lightness only, for 4.5:1
         statusRunning: "123 46% 32%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
       }),
       dark: buildPalette("dark", {
@@ -611,9 +619,9 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       light: buildPalette("light", {
         background: "#FDF6E3", // bg0
         card: "#F4F0D9", // bg1
-        foreground: "201.8 10.7% 38%", // fg #5C6A72 (L 40.4%): lightness only, for 4.5:1
+        foreground: "201.8 10.7% 29%", // fg #5C6A72 (L 40.4%): lightness only, for 4.5:1
         secondary: "#EFEBD4", // bg2
-        secondaryForeground: "#5C6A72",
+        secondaryForeground: "201.8 10.7% 38%", // fg #5C6A72 (L 40.4%): lightness only, for 4.5:1
         muted: "#F4F0D9", // bg1
         mutedForeground: "116.3 6.8% 41%", // grey2 #829181 (L 53.7%): lightness only, for 4.5:1
         border: "#E0DCC7", // bg4
@@ -624,6 +632,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#EFEBD4", // bg_dim
         charts: ["#8DA101", "#3A94C5", "#DFA000", "#DF69BA", "#35A77C"],
         ...STATUS_LIGHT,
+        statusPending: "200 53% 34%", // FleetDeck 200 53% 35%: lightness only, for 4.5:1
         statusRunning: "123 46% 33%", // FleetDeck 123 46% 34%: lightness only, for 4.5:1
       }),
       dark: buildPalette("dark", {
@@ -633,7 +642,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#3D484D", // bg2
         secondaryForeground: "#D3C6AA",
         muted: "#343F44", // bg1
-        mutedForeground: "135 6.5% 65%", // grey2 #9DA9A0 (L 63.9%): lightness only, for 4.5:1
+        mutedForeground: "135 6.5% 76%", // grey2 #9DA9A0 (L 63.9%): lightness only, for 4.5:1
         border: "#475258", // bg3
         primary: "#A7C080", // green
         primaryForeground: "#2D353B",
@@ -642,7 +651,8 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         sidebar: "#232A2E", // bg_dim
         charts: ["#A7C080", "#7FBBB3", "#DBBC7F", "#D699B6", "#E69875"],
         ...STATUS_DARK,
-        statusPending: "200 52% 63%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
+        statusRunning: "148 48% 66%", // FleetDeck 148 48% 55%: lightness only, for 4.5:1
+        statusPending: "200 52% 74%", // FleetDeck 200 52% 59%: lightness only, for 4.5:1
       }),
     },
   },
