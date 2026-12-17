@@ -1,9 +1,7 @@
 import {
   type ColorTheme,
-  contrastRatio,
   cssVarsFor,
   hexToHsl,
-  hslToRgb,
   type ThemeVariant,
 } from "./colorThemes";
 
@@ -102,7 +100,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Start-up error callout (App.tsx:467)",
     text: "--uui-text-error-primary",
     on: tint("--uui-bg-error-primary", PAGE),
-    exempt: { light: 3.83, dark: 3.68 },
+    exempt: { light: 3.82, dark: 3.68 },
   },
   {
     where: "Start-up error details (App.tsx:382)",
@@ -123,13 +121,13 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Card description (Card.tsx:43)",
     text: "--uui-text-tertiary",
     on: CARD,
-    exempt: { light: 4.12 },
+    exempt: { light: 4.13 },
   },
   {
     where: "Quaternary text (UsagePage.tsx:233)",
     text: "--uui-text-quaternary",
     on: CARD,
-    exempt: { light: 4.12 },
+    exempt: { light: 4.13 },
   },
   {
     where: "Field label (Controls.tsx:39)",
@@ -140,7 +138,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Inline error (InstancesPage.tsx:651)",
     text: "--uui-text-error-primary",
     on: CARD,
-    exempt: { dark: 3.95 },
+    exempt: { dark: 3.91 },
   },
   {
     where: "Copied confirmation (DashboardPage.tsx:504)",
@@ -182,7 +180,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Error badge (badges.tsx:34, ActivityPage.tsx:160)",
     text: "--uui-util-red-700",
     on: tint("--uui-util-red-50", CARD),
-    exempt: { light: 4.09, dark: 3.43 },
+    exempt: { light: 4.09, dark: 3.39 },
   },
   {
     where: "Status badge with dot (badges.tsx:140)",
@@ -224,7 +222,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Error callout in a card (SettingsPage.tsx:824)",
     text: "--uui-text-error-primary",
     on: tint("--uui-bg-error-primary", CARD),
-    exempt: { light: 4.09, dark: 3.43 },
+    exempt: { light: 4.09, dark: 3.39 },
   },
   {
     where: "Input and select text (Controls.tsx:196, :266)",
@@ -311,7 +309,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Error callout in a dialog (AdoptDialog.tsx:126)",
     text: "--uui-text-error-primary",
     on: tint("--uui-bg-error-primary", CARD_SOLID),
-    exempt: { light: 4.13, dark: 3.38 },
+    exempt: { light: 4.11, dark: 3.36 },
   },
   { where: "Toast (Toast.tsx:19)", text: "--card-foreground", on: CARD_SOLID },
 
@@ -341,7 +339,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Single-variant note (AppShell.tsx:342)",
     text: "--muted-foreground",
     on: SIDEBAR,
-    exempt: { light: 3.69 },
+    exempt: { light: 3.7 },
   },
   {
     where: "Mode buttons (button-group.tsx:24)",
@@ -369,7 +367,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     where: "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:363, :392)",
     text: "--uui-text-tertiary",
     on: BAR,
-    exempt: { light: 3.34 },
+    exempt: { light: 3.33 },
   },
   {
     where: "Onboarding prompt title (DashboardPage.tsx:299)",
@@ -503,27 +501,52 @@ function colourOf(decls: Decls, token: string, alpha = 1): string {
   return total === 1 ? (hsl ?? "") : `${hsl} / ${total}`;
 }
 
-function alphaOf(triplet: string): number {
-  const a = triplet.split("/")[1];
-  return a === undefined ? 1 : Number(a);
+type Rgb = [number, number, number];
+
+/** An HSL triplet (with optional `/ alpha`) as unrounded 0–255 RGB + alpha. */
+function parse(triplet: string): { rgb: Rgb; alpha: number } {
+  const [hsl, a] = triplet.split("/").map((t) => t.trim());
+  const [h0, s0, l0] = (hsl ?? "")
+    .split(/\s+/)
+    .map((t) => Number.parseFloat(t));
+  const h = ((((h0 ?? 0) % 360) + 360) % 360) / 360;
+  const s = (s0 ?? 0) / 100;
+  const l = (l0 ?? 0) / 100;
+  const k = (n: number) => (n + h * 12) % 12;
+  const m = s * Math.min(l, 1 - l);
+  const f = (n: number) =>
+    (l - m * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))) * 255;
+  return { rgb: [f(0), f(8), f(4)], alpha: a === undefined ? 1 : Number(a) };
 }
 
-/** A layer flattened to an opaque HSL triplet. */
-function flatten(decls: Decls, layer: Layer): string {
-  const top = colourOf(decls, layer.token, layer.alpha);
-  const a = alphaOf(top);
-  if (a >= 1) return top;
-  const under = hslToRgb(flatten(decls, layer.over ?? PAGE));
-  const rgb = hslToRgb(top).map((c, i) => c * a + (under[i] ?? 0) * (1 - a));
-  return hexToHsl(
-    `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`,
-  );
+function over(top: { rgb: Rgb; alpha: number }, under: Rgb): Rgb {
+  return top.rgb.map(
+    (c, i) => c * top.alpha + (under[i] ?? 0) * (1 - top.alpha),
+  ) as Rgb;
 }
 
-/** The contrast ratio of a pair in the given declarations. */
+/** A layer flattened to opaque RGB, without rounding. */
+function flatten(decls: Decls, layer: Layer): Rgb {
+  const top = parse(colourOf(decls, layer.token, layer.alpha));
+  if (top.alpha >= 1) return top.rgb;
+  return over(top, flatten(decls, layer.over ?? PAGE));
+}
+
+function luminance(rgb: Rgb): number {
+  const [r, g, b] = rgb.map((c) => {
+    const v = c / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  }) as Rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** The contrast ratio of a pair in the given declarations, computed exactly. */
 export function pairRatio(decls: Decls, pair: TextPair): number {
   const surface = flatten(decls, pair.on);
-  return contrastRatio(colourOf(decls, pair.text, pair.textAlpha), surface);
+  const text = over(parse(colourOf(decls, pair.text, pair.textAlpha)), surface);
+  const a = luminance(text);
+  const b = luminance(surface);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
 /** A stable key for a row, for the 54d4dd9 floors. */
