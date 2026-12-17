@@ -111,7 +111,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     exempt: { light: 4.16, dark: 3.75 },
   },
   {
-    where: "Tertiary button (button.tsx:77)",
+    where: "Tertiary button (button.tsx:78)",
     text: "--uui-text-tertiary",
     on: PAGE,
     exempt: { light: 3.86 },
@@ -158,7 +158,7 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     on: CARD,
   },
   {
-    where: "Neutral badge on a card (ResourceBadge.tsx:56)",
+    where: "Neutral badge on a card (ResourceBadge.tsx:49)",
     text: "--uui-util-neutral-700",
     on: { token: "--uui-util-neutral-50" },
   },
@@ -356,17 +356,17 @@ export const TEXT_PAIRS: readonly TextPair[] = [
 
   // The selected-item fill: bars, banners, focused rows
   {
-    where: "Update bar (AppShell.tsx:359)",
+    where: "Update bar (AppShell.tsx:357)",
     text: "--uui-text-primary",
     on: BAR,
   },
   {
-    where: "Sandbox bar (AppShell.tsx:388)",
+    where: "Sandbox bar (AppShell.tsx:386)",
     text: "--uui-text-secondary",
     on: BAR,
   },
   {
-    where: "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:394)",
+    where: "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:363, :392)",
     text: "--uui-text-tertiary",
     on: BAR,
     exempt: { light: 3.34 },

@@ -53,7 +53,7 @@
     "everforest light": 4.615,
     "everforest dark": 4.582
   },
-  "Tertiary button (button.tsx:77) :: --uui-text-tertiary": {
+  "Tertiary button (button.tsx:78) :: --uui-text-tertiary": {
     "dracula light": 5.561,
     "gruvbox light": 4.548,
     "github light": 6.118,
@@ -237,7 +237,7 @@
     "catppuccin light": 4.232,
     "everforest light": 4.414
   },
-  "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:394) :: --uui-text-tertiary": {
+  "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:363, :392) :: --uui-text-tertiary": {
     "dracula light": 4.287,
     "gruvbox light": 3.695,
     "github light": 5.168,
