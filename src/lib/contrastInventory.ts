@@ -1,0 +1,531 @@
+import {
+  type ColorTheme,
+  contrastRatio,
+  cssVarsFor,
+  hexToHsl,
+  hslToRgb,
+  type ThemeVariant,
+} from "./colorThemes";
+
+/**
+ * Every text colour the app draws on a theme surface, one row per pair, with
+ * a place it is drawn. `textContrast.test.ts` holds each row to WCAG AA for
+ * normal text (4.5:1) in every variant of the nine colour themes, resolving
+ * the tokens through uui-theme.css with the variant's palette applied, so
+ * light/dark differences in the stylesheet (e.g. --uui-util-brand-700) are
+ * followed exactly.
+ *
+ * Icons (`text-fg-*`), disabled text and decorative dots are not text and are
+ * left out.
+ */
+
+/** A surface: a CSS variable, optionally translucent over another surface. */
+export interface Layer {
+  token: string;
+  /** Extra opacity from a Tailwind modifier such as `bg-card/92`. */
+  alpha?: number;
+  /** What a translucent layer sits on (default: the page background). */
+  over?: Layer;
+}
+
+export interface TextPair {
+  /** Component and the file:line where the pair is drawn. */
+  where: string;
+  /** A CSS variable, or `#ffffff` for the tooltip's literal `text-white`. */
+  text: string;
+  /** Extra opacity from a modifier such as `text-sidebar-foreground/80`. */
+  textAlpha?: number;
+  on: Layer;
+  /**
+   * Valeon's own ratio where Valeon fails 4.5:1 at this place. Such a row is
+   * held to its value at 54d4dd9 instead of 4.5:1 in that variant.
+   */
+  exempt?: Partial<Record<ThemeVariant, number>>;
+}
+
+const PAGE: Layer = { token: "--background" };
+/** `Card`: `bg-bg-primary/92` over the page. */
+const CARD: Layer = { token: "--card", alpha: 0.92, over: PAGE };
+/** Opaque cards: dialogs, slide-overs, toasts, buttons, badges. */
+const CARD_SOLID: Layer = { token: "--card" };
+const POPOVER: Layer = { token: "--popover" };
+/** The sidebar: `bg-sidebar/92` over the page. */
+const SIDEBAR: Layer = { token: "--sidebar", alpha: 0.92, over: PAGE };
+/** The selected-item fill. */
+const FILL: Layer = { token: "--sidebar-accent" };
+/** Update and sandbox bars: `bg-bg-brand-primary/95` over the page. */
+const BAR: Layer = { token: "--sidebar-accent", alpha: 0.95, over: PAGE };
+/** Hovered buttons and menu items (`bg-primary_hover`). */
+const HOVER: Layer = { token: "--secondary" };
+/** `bg-muted` / `bg-tertiary`. */
+const MUTED: Layer = { token: "--muted" };
+/** Inputs and selects: `bg-background/70` inside a card. */
+const INPUT: Layer = { token: "--background", alpha: 0.7, over: CARD };
+
+const tint = (token: string, over: Layer): Layer => ({ token, over });
+
+export const TEXT_PAIRS: readonly TextPair[] = [
+  // Page
+  {
+    where: "Page title (InstancesPage.tsx:370)",
+    text: "--uui-text-primary",
+    on: PAGE,
+  },
+  {
+    where: "Page subtitle (InstancesPage.tsx:373)",
+    text: "--uui-text-tertiary",
+    on: PAGE,
+    exempt: { light: 3.86 },
+  },
+  {
+    where: "Unselected tab (tabs.tsx:244)",
+    text: "--uui-text-quaternary",
+    on: PAGE,
+    exempt: { light: 3.86 },
+  },
+  {
+    where: "Selected underline tab (tabs.tsx:77)",
+    text: "--uui-text-brand-secondary",
+    on: PAGE,
+  },
+  {
+    where: "Tab count, neutral badge (badges.tsx:22)",
+    text: "--uui-util-neutral-700",
+    on: { token: "--uui-util-neutral-50" },
+  },
+  {
+    where: "Warning callout (UsagePage.tsx:168, DashboardPage.tsx:331)",
+    text: "--uui-text-warning-primary",
+    on: tint("--uui-bg-warning-primary", PAGE),
+  },
+  {
+    where: "Start-up error callout (App.tsx:467)",
+    text: "--uui-text-error-primary",
+    on: tint("--uui-bg-error-primary", PAGE),
+    exempt: { light: 3.83, dark: 3.68 },
+  },
+  {
+    where: "Start-up error details (App.tsx:382)",
+    text: "--status-error",
+    on: MUTED,
+    exempt: { light: 4.16, dark: 3.75 },
+  },
+  {
+    where: "Tertiary button (button.tsx:77)",
+    text: "--uui-text-tertiary",
+    on: PAGE,
+    exempt: { light: 3.86 },
+  },
+
+  // Cards
+  { where: "Card title (Card.tsx:41)", text: "--uui-text-primary", on: CARD },
+  {
+    where: "Card description (Card.tsx:43)",
+    text: "--uui-text-tertiary",
+    on: CARD,
+    exempt: { light: 4.12 },
+  },
+  {
+    where: "Quaternary text (UsagePage.tsx:233)",
+    text: "--uui-text-quaternary",
+    on: CARD,
+    exempt: { light: 4.12 },
+  },
+  {
+    where: "Field label (Controls.tsx:39)",
+    text: "--secondary-foreground",
+    on: CARD,
+  },
+  {
+    where: "Inline error (InstancesPage.tsx:651)",
+    text: "--uui-text-error-primary",
+    on: CARD,
+    exempt: { dark: 3.95 },
+  },
+  {
+    where: "Copied confirmation (DashboardPage.tsx:504)",
+    text: "--uui-text-success-primary",
+    on: CARD,
+  },
+  {
+    where: "Link button (button.tsx:85)",
+    text: "--uui-text-brand-secondary",
+    on: CARD,
+  },
+  {
+    where: "Link button hover (button.tsx:85)",
+    text: "--uui-text-brand-secondary-hover",
+    on: CARD,
+  },
+  {
+    where: "Neutral badge on a card (ResourceBadge.tsx:56)",
+    text: "--uui-util-neutral-700",
+    on: { token: "--uui-util-neutral-50" },
+  },
+  {
+    where: "Brand badge (badges.tsx:28)",
+    text: "--uui-util-brand-700",
+    on: { token: "--uui-util-brand-50" },
+  },
+  {
+    where: "Success badge (badges.tsx:46)",
+    text: "--uui-util-green-700",
+    on: tint("--uui-util-green-50", CARD),
+    exempt: { light: 4.26 },
+  },
+  {
+    where: "Warning badge, e.g. Missing (InstancesPage.tsx:502)",
+    text: "--uui-util-yellow-700",
+    on: tint("--uui-util-yellow-50", CARD),
+  },
+  {
+    where: "Error badge (badges.tsx:34, ActivityPage.tsx:160)",
+    text: "--uui-util-red-700",
+    on: tint("--uui-util-red-50", CARD),
+    exempt: { light: 4.09, dark: 3.43 },
+  },
+  {
+    where: "Status badge with dot (badges.tsx:140)",
+    text: "--uui-text-secondary",
+    on: CARD_SOLID,
+  },
+  {
+    where: "Server status badge (ResourceBadge.tsx:37)",
+    text: "--foreground",
+    on: CARD_SOLID,
+  },
+  {
+    where: "Secondary button (button.tsx:71)",
+    text: "--uui-text-secondary",
+    on: CARD_SOLID,
+  },
+  {
+    where: "Secondary button hover (button.tsx:71)",
+    text: "--uui-text-secondary-hover",
+    on: HOVER,
+  },
+  {
+    where: "Tertiary button hover (button.tsx:78)",
+    text: "--uui-text-tertiary-hover",
+    on: HOVER,
+  },
+  {
+    where: "Destructive secondary button (button.tsx:112)",
+    text: "--uui-text-error-primary",
+    on: CARD_SOLID,
+    exempt: { dark: 3.88 },
+  },
+  {
+    where: "Destructive button hover (button.tsx:112)",
+    text: "--uui-text-error-primary-hover",
+    on: tint("--uui-bg-error-primary", CARD_SOLID),
+  },
+  {
+    where: "Error callout in a card (SettingsPage.tsx:824)",
+    text: "--uui-text-error-primary",
+    on: tint("--uui-bg-error-primary", CARD),
+    exempt: { light: 4.09, dark: 3.43 },
+  },
+  {
+    where: "Input and select text (Controls.tsx:196, :266)",
+    text: "--foreground",
+    on: INPUT,
+  },
+  {
+    where: "Textarea placeholder (Controls.tsx:266)",
+    text: "--muted-foreground",
+    textAlpha: 0.75,
+    on: INPUT,
+    exempt: { light: 2.63 },
+  },
+  {
+    where: "Input placeholder (input.tsx:171)",
+    text: "--uui-text-placeholder",
+    on: CARD_SOLID,
+    exempt: { light: 4.16 },
+  },
+
+  // Popovers, menus, dialogs, palette, toasts
+  {
+    where: "Menu item (dropdown.tsx:164)",
+    text: "--uui-text-secondary",
+    on: POPOVER,
+  },
+  {
+    where: "Focused menu item (dropdown.tsx:165)",
+    text: "--uui-text-secondary-hover",
+    on: HOVER,
+  },
+  {
+    where: "Menu item addon (dropdown.tsx:174)",
+    text: "--uui-text-quaternary",
+    on: POPOVER,
+    exempt: { light: 4.16 },
+  },
+  {
+    where: "Destructive menu item, focused (dropdown.tsx:166)",
+    text: "--uui-text-error-primary-hover",
+    on: tint("--uui-bg-error-primary", POPOVER),
+  },
+  {
+    where: "Palette and select row (CommandPalette.tsx:320, Controls.tsx:237)",
+    text: "--popover-foreground",
+    on: POPOVER,
+  },
+  {
+    where: "Palette row hint (CommandPalette.tsx:326)",
+    text: "--muted-foreground",
+    on: POPOVER,
+    exempt: { light: 4.16 },
+  },
+  {
+    where:
+      "Focused palette and select row (CommandPalette.tsx:320, Controls.tsx:237)",
+    text: "--sidebar-accent-foreground",
+    on: FILL,
+  },
+  {
+    where: "Focused palette row hint (CommandPalette.tsx:326)",
+    text: "--muted-foreground",
+    on: FILL,
+    exempt: { light: 3.3 },
+  },
+  {
+    where: "Palette shortcut key (CommandPalette.tsx:296)",
+    text: "--muted-foreground",
+    on: MUTED,
+    exempt: { light: 3.61 },
+  },
+  {
+    where: "Dialog title (Overlay.tsx:64)",
+    text: "--foreground",
+    on: CARD_SOLID,
+  },
+  {
+    where: "Dialog description (Overlay.tsx:69)",
+    text: "--muted-foreground",
+    on: CARD_SOLID,
+    exempt: { light: 4.16 },
+  },
+  {
+    where: "Error callout in a dialog (AdoptDialog.tsx:126)",
+    text: "--uui-text-error-primary",
+    on: tint("--uui-bg-error-primary", CARD_SOLID),
+    exempt: { light: 4.13, dark: 3.38 },
+  },
+  { where: "Toast (Toast.tsx:19)", text: "--card-foreground", on: CARD_SOLID },
+
+  // Sidebar
+  {
+    where: "Nav item (AppShell.tsx:262)",
+    text: "--sidebar-foreground",
+    textAlpha: 0.8,
+    on: SIDEBAR,
+  },
+  {
+    where: "Selected nav item (AppShell.tsx:261)",
+    text: "--sidebar-accent-foreground",
+    on: FILL,
+  },
+  {
+    where: "Hovered nav item (AppShell.tsx:262)",
+    text: "--sidebar-foreground",
+    on: { token: "--sidebar-accent", alpha: 0.6, over: SIDEBAR },
+  },
+  {
+    where: "Running count (AppShell.tsx:270)",
+    text: "--uui-text-secondary",
+    on: MUTED,
+  },
+  {
+    where: "Single-variant note (AppShell.tsx:342)",
+    text: "--muted-foreground",
+    on: SIDEBAR,
+    exempt: { light: 3.69 },
+  },
+  {
+    where: "Mode buttons (button-group.tsx:24)",
+    text: "--uui-text-secondary",
+    on: CARD_SOLID,
+  },
+  {
+    where: "Selected mode button (button-group.tsx:30)",
+    text: "--uui-text-secondary-hover",
+    on: HOVER,
+  },
+
+  // The selected-item fill: bars, banners, focused rows
+  {
+    where: "Update bar (AppShell.tsx:359)",
+    text: "--uui-text-primary",
+    on: BAR,
+  },
+  {
+    where: "Sandbox bar (AppShell.tsx:388)",
+    text: "--uui-text-secondary",
+    on: BAR,
+  },
+  {
+    where: "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:394)",
+    text: "--uui-text-tertiary",
+    on: BAR,
+    exempt: { light: 3.34 },
+  },
+  {
+    where: "Onboarding prompt title (DashboardPage.tsx:299)",
+    text: "--uui-text-primary",
+    on: FILL,
+  },
+  {
+    where: "Onboarding prompt text (DashboardPage.tsx:302)",
+    text: "--uui-text-secondary",
+    on: FILL,
+  },
+  {
+    where: "Settings update card (SettingsPage.tsx:831, :835)",
+    text: "--uui-text-secondary",
+    on: FILL,
+  },
+  {
+    where: "Settings notice and selected mode (SettingsPage.tsx:285, :591)",
+    text: "--uui-text-brand-primary",
+    on: FILL,
+  },
+  {
+    where: "Focused activity row text (ActivityPage.tsx:463)",
+    text: "--uui-text-primary",
+    on: FILL,
+  },
+  {
+    where: "Focused activity row detail (ActivityPage.tsx:466)",
+    text: "--uui-text-tertiary",
+    on: FILL,
+    exempt: { light: 3.3 },
+  },
+  {
+    where: "Focused activity row time (ActivityPage.tsx:471)",
+    text: "--uui-text-quaternary",
+    on: FILL,
+    exempt: { light: 3.3 },
+  },
+  {
+    where: "Selected tab pill (tabs.tsx:51)",
+    text: "--uui-text-brand-secondary",
+    on: FILL,
+  },
+
+  // Brand and destructive fills, tooltips
+  {
+    where: "Primary button (button.tsx:62)",
+    text: "--uui-text-primary-on-brand",
+    on: { token: "--primary" },
+  },
+  {
+    where: "Primary button hover (button.tsx:62)",
+    text: "--uui-text-primary-on-brand",
+    on: { token: "--brand-solid-hover" },
+  },
+  {
+    where: "Destructive button (button.tsx:103)",
+    text: "--destructive-foreground",
+    on: { token: "--destructive" },
+    exempt: { dark: 3.88 },
+  },
+  {
+    where: "Destructive button hover (button.tsx:103)",
+    text: "--destructive-foreground",
+    on: { token: "--destructive-solid-hover" },
+    exempt: { dark: 3.17 },
+  },
+  {
+    where: "Tooltip title (tooltip.tsx:116)",
+    text: "#ffffff",
+    on: { token: "--uui-bg-primary-solid" },
+  },
+  {
+    where: "Tooltip text (tooltip.tsx:119)",
+    text: "--uui-tooltip-supporting",
+    on: { token: "--uui-bg-primary-solid" },
+  },
+];
+
+// --- Resolving tokens through the stylesheet ---
+
+export type Decls = Record<string, string>;
+
+function block(css: string, selector: RegExp): Decls {
+  const start = css.search(selector);
+  if (start < 0) throw new Error(`No block for ${selector}`);
+  const open = css.indexOf("{", start);
+  const close = css.indexOf("}", open);
+  const body = css.slice(open + 1, close).replace(/\/\*[\s\S]*?\*\//g, "");
+  const decls: Decls = {};
+  for (const match of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+    decls[match[1] as string] = (match[2] as string).trim();
+  }
+  return decls;
+}
+
+/**
+ * The declarations in effect on `<html>` for a variant: `:root`, then
+ * `.dark` for dark, then the theme's inline palette (Valeon has none).
+ */
+export function declsFor(
+  css: string,
+  theme: ColorTheme,
+  variant: ThemeVariant,
+): Decls {
+  const root = block(css, /:root\s*\{/);
+  const dark =
+    variant === "dark" ? block(css, /\.dark,\s*\.dark-mode\s*\{/) : {};
+  return { ...root, ...dark, ...cssVarsFor(theme, variant) };
+}
+
+function resolve(decls: Decls, value: string, depth = 0): string {
+  if (depth > 20) throw new Error(`var() loop in ${value}`);
+  return value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => {
+    const inner = decls[name];
+    if (inner === undefined) throw new Error(`Undefined ${name}`);
+    return resolve(decls, inner, depth + 1);
+  });
+}
+
+/** A token as an HSL triplet, alpha folded in: `"h s% l% / a"`. */
+function colourOf(decls: Decls, token: string, alpha = 1): string {
+  if (token.startsWith("#")) return hexToHsl(token);
+  const raw = decls[token];
+  if (raw === undefined) throw new Error(`Undefined ${token}`);
+  const value = resolve(decls, raw)
+    .replace(/^hsl\((.*)\)$/, "$1")
+    .trim();
+  const [hsl, a] = value.split("/").map((s) => s.trim());
+  const total = (a === undefined ? 1 : Number(a)) * alpha;
+  return total === 1 ? (hsl ?? "") : `${hsl} / ${total}`;
+}
+
+function alphaOf(triplet: string): number {
+  const a = triplet.split("/")[1];
+  return a === undefined ? 1 : Number(a);
+}
+
+/** A layer flattened to an opaque HSL triplet. */
+function flatten(decls: Decls, layer: Layer): string {
+  const top = colourOf(decls, layer.token, layer.alpha);
+  const a = alphaOf(top);
+  if (a >= 1) return top;
+  const under = hslToRgb(flatten(decls, layer.over ?? PAGE));
+  const rgb = hslToRgb(top).map((c, i) => c * a + (under[i] ?? 0) * (1 - a));
+  return hexToHsl(
+    `#${rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`,
+  );
+}
+
+/** The contrast ratio of a pair in the given declarations. */
+export function pairRatio(decls: Decls, pair: TextPair): number {
+  const surface = flatten(decls, pair.on);
+  return contrastRatio(colourOf(decls, pair.text, pair.textAlpha), surface);
+}
+
+/** A stable key for a row, for the 54d4dd9 floors. */
+export const pairKey = (pair: TextPair) =>
+  `${pair.where} :: ${pair.text}${pair.textAlpha ? `/${pair.textAlpha}` : ""}`;
