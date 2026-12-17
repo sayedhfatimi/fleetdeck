@@ -575,7 +575,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         card: "#E6E9EF", // mantle
         foreground: "233.8 16% 30%", // text #4C4F69 (L 35.5%): lightness only, for 4.5:1
         secondary: "#CCD0DA", // surface0
-        secondaryForeground: "233.3 12.8% 39%", // subtext1 #5C5F77 (L 41.4%): lightness only, for 4.5:1
+        secondaryForeground: "233.3 12.8% 38%", // subtext1 #5C5F77 (L 41.4%): lightness only, for 4.5:1
         muted: "#E6E9EF", // mantle
         mutedForeground: "232.8 10.4% 44%", // subtext0 #6C6F85 (L 47.3%): lightness only, for 4.5:1
         border: "#BCC0CC", // surface1

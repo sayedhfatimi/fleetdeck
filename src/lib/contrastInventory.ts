@@ -533,6 +533,48 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     text: "--uui-tooltip-supporting",
     on: { token: "--uui-bg-primary-solid" },
   },
+  // Added after review: places the first inventory missed
+  {
+    id: "quick-actions-button",
+    where: "Quick actions… button (AppShell.tsx:237)",
+    text: "--muted-foreground",
+    on: { token: "--card", alpha: 0.7, over: SIDEBAR },
+    exempt: { light: 4.02 },
+  },
+  {
+    id: "dialog-footer-text",
+    where: "Slide-over and dialog footer (Overlay.tsx:86, :174)",
+    text: "--muted-foreground",
+    on: { token: "--sidebar", alpha: 0.8, over: CARD_SOLID },
+    exempt: { light: 3.78 },
+  },
+  {
+    id: "select-placeholder",
+    where: "Select placeholder (Controls.tsx:204)",
+    text: "--muted-foreground",
+    on: INPUT,
+    exempt: { light: 3.94 },
+  },
+  {
+    id: "palette-search-placeholder",
+    where: "Palette search placeholder (CommandPalette.tsx:294)",
+    text: "--muted-foreground",
+    on: POPOVER,
+    exempt: { light: 4.16 },
+  },
+  {
+    id: "background-panel-text",
+    where:
+      "Secondary text on a background panel (SettingsPage.tsx:592, ActivityPage.tsx:488, RegionsPage.tsx:48, InstancesPage.tsx:930)",
+    text: "--uui-text-secondary",
+    on: PAGE,
+  },
+  {
+    id: "hovered-menu-item",
+    where: "Hovered, not focused, menu item (dropdown.tsx:128 with :164)",
+    text: "--uui-text-secondary",
+    on: HOVER,
+  },
 ];
 
 // --- Resolving tokens through the stylesheet ---
