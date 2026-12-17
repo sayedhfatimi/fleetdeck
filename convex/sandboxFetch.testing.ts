@@ -1,7 +1,8 @@
 /**
  * Test helpers for driving convex-fleet's work against the Sandbox provider
  * in convex-test. The second dot in the file name keeps Convex from
- * deploying it, and vitest from running it as a test file.
+ * deploying it; vitest skips it because `.testing.ts` doesn't match its
+ * `*.test.*` pattern.
  */
 import type { ResourceInfo } from "@sayedhfatimi/convex-fleet";
 import type { convexTest } from "convex-test";
