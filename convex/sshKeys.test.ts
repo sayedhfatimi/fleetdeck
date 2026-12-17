@@ -78,6 +78,58 @@ describe("sshPublicKeysFor", () => {
     expect(keys).toEqual([ED, RSA, OP]);
   });
 
+  it("takes exactly the server's own key sets once convex-fleet returns them", () => {
+    const keys = sshPublicKeysFor(
+      { account: "hetzner", keySetNames: ["personal"] },
+      {
+        inline: false,
+        keySets,
+        // Another create on the account used "work": not this server's.
+        keyRows: [{ account: "hetzner", group: "work", status: "created" }],
+      },
+    );
+    expect(keys).toEqual([ED]);
+  });
+
+  it("takes exactly the server's own key sets on inline-key providers too", () => {
+    const keys = sshPublicKeysFor(
+      { account: "gcp", keySetNames: ["work"] },
+      { inline: true, keySets, keyRows: [] },
+    );
+    expect(keys).toEqual([RSA, OP]);
+  });
+
+  it("skips a named key set FleetDeck no longer declares", () => {
+    const keys = sshPublicKeysFor(
+      { account: "hetzner", keySetNames: ["gone", "personal"] },
+      {
+        inline: false,
+        keySets,
+        keyRows: [{ account: "hetzner", group: "work", status: "created" }],
+      },
+    );
+    expect(keys).toEqual([ED]);
+    expect(
+      sshPublicKeysFor(
+        { account: "hetzner", keySetNames: ["gone"] },
+        {
+          inline: false,
+          keySets,
+          keyRows: [{ account: "hetzner", group: "work", status: "created" }],
+        },
+      ),
+    ).toEqual([]);
+  });
+
+  it("still offers no keys for an adopted server, whatever it names", () => {
+    expect(
+      sshPublicKeysFor(
+        { account: "hetzner", adopted: true, keySetNames: ["work"] },
+        { inline: false, keySets, keyRows: [] },
+      ),
+    ).toEqual([]);
+  });
+
   it("drops duplicate keys whatever their comment", () => {
     const keys = sshPublicKeysFor(
       { account: "linode" },
@@ -104,5 +156,31 @@ describe("servers.sshPublicKeys", () => {
     await t.mutation(api.settings.ensureInitialized, {});
     const keys = await t.query(api.servers.sshPublicKeys, { id: "nope" });
     expect(keys).toEqual([]);
+  });
+
+  it("returns the key sets the server was launched with", async () => {
+    const t = convexTest(schema, modules);
+    registerFleet(t, "fleet");
+    await t.mutation(api.settings.ensureInitialized, {});
+    await t.mutation(api.settings.updateDeckSettings, { sandboxMode: true });
+    await t.mutation(api.infrastructure.saveKeySet, {
+      name: "personal",
+      publicKeys: [ED],
+    });
+    await t.mutation(api.infrastructure.saveKeySet, {
+      name: "work",
+      publicKeys: [RSA, OP],
+    });
+    const id = await t.mutation(api.servers.createServer, {
+      name: "web-1",
+      mode: "direct",
+      account: "sandbox",
+      location: "fsn1",
+      serverType: "cx22",
+      imageBase: "ubuntu-24.04",
+      keySets: ["work"],
+    });
+    const keys = await t.query(api.servers.sshPublicKeys, { id });
+    expect(keys).toEqual([RSA, OP]);
   });
 });
