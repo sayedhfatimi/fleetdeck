@@ -263,7 +263,7 @@ export function Textarea({
   return (
     <textarea
       className={cn(
-        "w-full rounded-lg border border-input bg-background/70 p-3 text-sm text-foreground shadow-2xs transition-colors placeholder:text-muted-foreground/75 focus:border-ring focus:bg-card focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60",
+        "w-full rounded-lg border border-input bg-background/70 p-3 text-sm text-foreground shadow-2xs transition-colors placeholder:text-input-placeholder focus:border-ring focus:bg-card focus:outline-none focus:ring-2 focus:ring-ring/25 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-60",
         className,
       )}
       {...props}

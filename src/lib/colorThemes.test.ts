@@ -270,6 +270,17 @@ describe("theme palettes", () => {
     },
   );
 
+  it.each(cases)(
+    "$name keeps muted text distinct from body text (1.25:1)",
+    ({ p }) => {
+      // Valeon: 1.84 in dark. Muted text that nears body text loses the
+      // hierarchy the muted colour exists for.
+      expect(
+        contrastRatio(p["muted-foreground"], p.foreground),
+      ).toBeGreaterThanOrEqual(1.25);
+    },
+  );
+
   it.each(cases)("$name sets every token, well-formed", ({ p }) => {
     for (const token of THEME_TOKENS) {
       expect(isHslTriplet(p[token]), `${token}: ${p[token]}`).toBe(true);

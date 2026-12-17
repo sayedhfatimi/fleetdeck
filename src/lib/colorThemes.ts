@@ -58,6 +58,7 @@ export const THEME_TOKENS = [
   "tooltip-supporting",
   "util-brand-100",
   "util-brand-200",
+  "placeholder",
 ] as const;
 
 export type ThemeToken = (typeof THEME_TOKENS)[number];
@@ -127,6 +128,8 @@ interface PaletteRoles {
   sidebarAccent?: string;
   /** Selected-item text; defaults to `foreground` in light (as Valeon), `primary` in dark. */
   sidebarAccentForeground?: string;
+  /** Placeholder text in text boxes; defaults to `mutedForeground`. */
+  placeholder?: string;
   charts: readonly [string, string, string, string, string];
   /** FleetDeck's status hues; only lightness may differ per variant. */
   statusRunning: string;
@@ -214,6 +217,7 @@ function buildPalette(
     "util-brand-200": dark
       ? `${c.primary} / 0.32`
       : mix(c.background, c.primary, 0.35),
+    placeholder: c.placeholder ?? c.mutedForeground,
     windowBackground: hslToHex(c.background),
     particleRgb: hslToRgb(c.primary).join(", "),
   };
@@ -306,7 +310,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#424450", // background lighter
         secondaryForeground: "#F8F8F2",
         muted: "#343746", // background light
-        mutedForeground: "225.5 26.6% 76%", // comment #6272A4 (L 51.4%): lightness only, for 4.5:1
+        mutedForeground: "225.5 26.6% 73%", // comment #6272A4 (L 51.4%): lightness only, for 4.5:1
         border: "#44475A", // selection
         primary: "#BD93F9", // purple
         primaryForeground: "#282A36",
@@ -336,7 +340,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#434C5E", // nord2
         secondaryForeground: "#E5E9F0", // nord5
         muted: "#3B4252", // nord1
-        mutedForeground: "220 16.5% 78%", // nord3 #4C566A (L 35.7%): lightness only, for 4.5:1
+        mutedForeground: "220 16.5% 75%", // nord3 #4C566A (L 35.7%): lightness only, for 4.5:1
         border: "#434C5E", // nord2
         primary: "#88C0D0", // nord8
         primaryForeground: "#2E3440",
@@ -413,7 +417,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#2C313A", // list.hoverBackground
         secondaryForeground: "#ABB2BF",
         muted: "#2C313A",
-        mutedForeground: "220 6.2% 71%", // comment #7F848E (L 52.7%): lightness only, for 4.5:1
+        mutedForeground: "220 6.2% 63%", // comment #7F848E (L 52.7%): lightness only, for 4.5:1
         border: "#3E4452", // panel.border
         primary: "#61AFEF", // blue
         primaryForeground: "#282C34",
@@ -458,7 +462,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#2A313C", // button.secondaryBackground
         secondaryForeground: "#F0F6FC",
         muted: "#151B23",
-        mutedForeground: "213.8 7.8% 64%", // descriptionForeground #9198A1 (L 60%): lightness only, for 4.5:1
+        mutedForeground: "213.8 7.8% 61%", // descriptionForeground #9198A1 (L 60%): lightness only, for 4.5:1
         border: "#3D444D", // panel.border
         primary: "#4493F8", // textLink.foreground
         primaryForeground: "#0D1117",
@@ -499,11 +503,11 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       dark: buildPalette("dark", {
         background: "#002B36", // base03
         card: "#073642", // base02
-        foreground: "186.3 8.3% 69%", // base0 #839496 (L 55.1%): lightness only, for 4.5:1
+        foreground: "186.3 8.3% 74%", // base0 #839496 (L 55.1%): lightness only, for 4.5:1
         secondary: "#073642", // base02
         secondaryForeground: "180 6.9% 65%", // base1 #93A1A1 (L 60.4%): lightness only, for 4.5:1
         muted: "#073642", // base02
-        mutedForeground: "194.5 14.1% 69%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
+        mutedForeground: "194.5 14.1% 65%", // base01 #586E75 (L 40.2%): lightness only, for 4.5:1
         border: mix("#073642", "#586E75", 0.3), // base02 toward base01
         primary: "204.8 69.4% 65%", // blue #268BD2 (L 48.6%): lightness only, for 4.5:1
         primaryForeground: "#002B36",
@@ -550,7 +554,7 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
         secondary: "#1E242F", // list.hoverBackground #47526640 on background
         secondaryForeground: "#BFBDB6",
         muted: "#141821",
-        mutedForeground: "222.6 14.4% 66%", // descriptionForeground #c4d6fe6b on background #5C657B (L 42.2%): lightness only, for 4.5:1
+        mutedForeground: "222.6 14.4% 57%", // descriptionForeground #c4d6fe6b on background #5C657B (L 42.2%): lightness only, for 4.5:1
         border: "#1B1F29", // panel.border
         primary: "#E6B450", // button.background, focusBorder
         primaryForeground: "40.2 53.2% 24%", // button.foreground #765B24 (L 30.2%): lightness only, for 4.5:1
@@ -638,11 +642,11 @@ export const COLOR_THEMES: readonly ColorTheme[] = [
       dark: buildPalette("dark", {
         background: "#2D353B", // bg0
         card: "#343F44", // bg1
-        foreground: "#D3C6AA", // fg
+        foreground: "41 31.8% 76%", // fg #D3C6AA (L 74.7%): lightness only, keeps muted text distinct (1.25:1)
         secondary: "#3D484D", // bg2
         secondaryForeground: "#D3C6AA",
         muted: "#343F44", // bg1
-        mutedForeground: "135 6.5% 76%", // grey2 #9DA9A0 (L 63.9%): lightness only, for 4.5:1
+        mutedForeground: "135 6.5% 70%", // grey2 #9DA9A0 (L 63.9%): lightness only, for 4.5:1
         border: "#475258", // bg3
         primary: "#A7C080", // green
         primaryForeground: "#2D353B",
