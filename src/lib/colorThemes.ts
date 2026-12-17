@@ -56,6 +56,7 @@ export const THEME_TOKENS = [
   "brand-text-hover",
   "destructive-text-hover",
   "tooltip-supporting",
+  "tooltip-border",
   "util-brand-100",
   "util-brand-200",
   "placeholder",
@@ -167,6 +168,17 @@ function buildPalette(
   variant: ThemeVariant,
   roles: PaletteRoles,
 ): ThemePalette {
+  const palette = baseTokens(variant, roles);
+  return {
+    ...palette,
+    "tooltip-border": tooltipBorder(variant, palette),
+  };
+}
+
+function baseTokens(
+  variant: ThemeVariant,
+  roles: PaletteRoles,
+): Omit<ThemePalette, "tooltip-border"> {
   const dark = variant === "dark";
   const c = Object.fromEntries(
     Object.entries(roles).map(([key, value]) => [
@@ -260,6 +272,54 @@ function selectedFill(
     }
   }
   return fill;
+}
+
+/** A fully transparent colour: no tooltip border (Valeon's value). */
+export const TRANSPARENT = "0 0% 0% / 0";
+
+/**
+ * When a tooltip gets a border. Its surface (`tooltipSurface`) must stand out
+ * from the page background, and from cards and popovers, at least as much as
+ * Valeon dark's does; where it doesn't, it gets a border that stands out from
+ * the surface as much as Valeon dark's card border does from the card
+ * (`edge`). Valeon's own ratios, rounded up; `themeCss.test.ts` checks them
+ * against uui-theme.css. Valeon itself has no border.
+ */
+export const TOOLTIP_EDGE_BARS = {
+  background: 1.0528,
+  card: 1.1508,
+  edge: 1.2855,
+} as const;
+
+/** The tooltip's fill: `--foreground` in light, `--sidebar` in dark (uui-theme.css). */
+export function tooltipSurface(
+  variant: ThemeVariant,
+  p: Pick<ThemePalette, "foreground" | "sidebar">,
+): string {
+  return variant === "dark" ? p.sidebar : p.foreground;
+}
+
+/**
+ * A tooltip border only where the tooltip blends into the surfaces under it:
+ * the theme's border colour, lightened towards the text colour as little as
+ * needed to stand out from the tooltip by `TOOLTIP_EDGE_BARS.edge`.
+ */
+function tooltipBorder(
+  variant: ThemeVariant,
+  p: Omit<ThemePalette, "tooltip-border">,
+): string {
+  const surface = tooltipSurface(variant, p);
+  const blends =
+    contrastRatio(surface, p.background) < TOOLTIP_EDGE_BARS.background ||
+    contrastRatio(surface, p.card) < TOOLTIP_EDGE_BARS.card ||
+    contrastRatio(surface, p.popover) < TOOLTIP_EDGE_BARS.card;
+  if (!blends) return TRANSPARENT;
+  let edge = p.border;
+  for (let step = 1; step <= 100; step++) {
+    if (contrastRatio(edge, surface) >= TOOLTIP_EDGE_BARS.edge) return edge;
+    edge = mix(p.border, p.foreground, step / 100);
+  }
+  return edge;
 }
 
 /** FleetDeck's CVD-tested status colours (uui-theme.css), the starting point. */

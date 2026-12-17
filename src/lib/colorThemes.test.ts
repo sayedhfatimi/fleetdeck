@@ -28,7 +28,10 @@ import {
   THEME_TOKENS,
   type ThemePalette,
   type ThemeToken,
+  TOOLTIP_EDGE_BARS,
+  TRANSPARENT,
   themeSnapshot,
+  tooltipSurface,
   windowThemeFor,
 } from "./colorThemes";
 
@@ -269,6 +272,51 @@ describe("theme palettes", () => {
       }
     },
   );
+
+  /** Whether the tooltip surface stands out less than Valeon dark's does. */
+  const tooltipBlends = (variant: "light" | "dark", p: ThemePalette) => {
+    const surface = tooltipSurface(variant, p);
+    return (
+      contrastRatio(surface, p.background) < TOOLTIP_EDGE_BARS.background ||
+      contrastRatio(surface, p.card) < TOOLTIP_EDGE_BARS.card ||
+      contrastRatio(surface, p.popover) < TOOLTIP_EDGE_BARS.card
+    );
+  };
+
+  it.each(cases)(
+    "$name gives tooltips an edge only where their surface blends in",
+    ({ variant, p }) => {
+      // The tooltip is drawn on --sidebar in dark and --foreground in light.
+      // Where it stands out from the page, cards and popovers less than
+      // Valeon dark's does, it gets a border that stands out from it as much
+      // as Valeon dark's card border does from the card; elsewhere none.
+      const border = p["tooltip-border"];
+      if (tooltipBlends(variant, p)) {
+        expect(border, "an opaque border").not.toContain("/");
+        expect(
+          contrastRatio(border, tooltipSurface(variant, p)),
+          "border on the tooltip",
+        ).toBeGreaterThanOrEqual(TOOLTIP_EDGE_BARS.edge);
+      } else {
+        expect(border).toBe(TRANSPARENT);
+      }
+    },
+  );
+
+  it("gives tooltips an edge in exactly these variants", () => {
+    // Recorded so a palette change that adds or drops a border is seen.
+    expect(
+      cases
+        .filter((c) => c.p["tooltip-border"] !== TRANSPARENT)
+        .map((c) => c.name),
+    ).toEqual([
+      "Nord dark",
+      "One Dark Pro dark",
+      "Solarized dark",
+      "Ayu dark",
+      "Catppuccin dark",
+    ]);
+  });
 
   it.each(cases)(
     "$name keeps muted text distinct from body text (1.25:1)",
