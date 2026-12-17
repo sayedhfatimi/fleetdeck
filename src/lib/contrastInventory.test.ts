@@ -12,6 +12,7 @@ describe("pairRatio", () => {
 
   it("composites a translucent surface exactly, as contrastRatio does", () => {
     const ratio = pairRatio(decls, {
+      id: "test",
       where: "test",
       text: "--text",
       on: { token: "--card", alpha: 0.92, over: { token: "--background" } },
@@ -24,6 +25,7 @@ describe("pairRatio", () => {
 
   it("composites translucent text exactly", () => {
     const ratio = pairRatio(decls, {
+      id: "test",
       where: "test",
       text: "--text",
       textAlpha: 0.75,

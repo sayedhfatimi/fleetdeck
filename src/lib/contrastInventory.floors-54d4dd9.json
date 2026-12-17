@@ -1,5 +1,5 @@
 {
-  "Page subtitle (InstancesPage.tsx:373) :: --uui-text-tertiary": {
+  "page-subtitle": {
     "dracula light": 5.561,
     "gruvbox light": 4.548,
     "github light": 6.118,
@@ -8,7 +8,7 @@
     "catppuccin light": 4.897,
     "everforest light": 4.865
   },
-  "Unselected tab (tabs.tsx:244) :: --uui-text-quaternary": {
+  "unselected-tab": {
     "dracula light": 5.561,
     "gruvbox light": 4.548,
     "github light": 6.118,
@@ -17,7 +17,7 @@
     "catppuccin light": 4.897,
     "everforest light": 4.865
   },
-  "Start-up error callout (App.tsx:467) :: --uui-text-error-primary": {
+  "start-up-error-callout": {
     "dracula light": 4.494,
     "dracula dark": 4.404,
     "nord dark": 4.387,
@@ -35,7 +35,7 @@
     "everforest light": 4.141,
     "everforest dark": 4.157
   },
-  "Start-up error details (App.tsx:382) :: --status-error": {
+  "start-up-error-details": {
     "dracula light": 4.44,
     "dracula dark": 4.535,
     "nord dark": 4.59,
@@ -53,7 +53,7 @@
     "everforest light": 4.615,
     "everforest dark": 4.582
   },
-  "Tertiary button (button.tsx:78) :: --uui-text-tertiary": {
+  "tertiary-button": {
     "dracula light": 5.561,
     "gruvbox light": 4.548,
     "github light": 6.118,
@@ -62,7 +62,7 @@
     "catppuccin light": 4.897,
     "everforest light": 4.865
   },
-  "Card description (Card.tsx:43) :: --uui-text-tertiary": {
+  "card-description": {
     "dracula light": 4.944,
     "gruvbox light": 4.675,
     "github light": 6.118,
@@ -71,7 +71,7 @@
     "catppuccin light": 4.584,
     "everforest light": 4.601
   },
-  "Quaternary text (UsagePage.tsx:233) :: --uui-text-quaternary": {
+  "quaternary-text": {
     "dracula light": 4.944,
     "gruvbox light": 4.675,
     "github light": 6.118,
@@ -80,7 +80,7 @@
     "catppuccin light": 4.584,
     "everforest light": 4.601
   },
-  "Inline error (InstancesPage.tsx:651) :: --uui-text-error-primary": {
+  "inline-error": {
     "dracula dark": 4.607,
     "nord dark": 4.671,
     "gruvbox dark": 4.667,
@@ -91,7 +91,7 @@
     "catppuccin dark": 7.535,
     "everforest dark": 4.634
   },
-  "Success badge (badges.tsx:46) :: --uui-util-green-700": {
+  "success-badge": {
     "dracula light": 4.065,
     "gruvbox light": 4.089,
     "github light": 4.287,
@@ -100,7 +100,7 @@
     "catppuccin light": 3.933,
     "everforest light": 3.964
   },
-  "Error badge (badges.tsx:34, ActivityPage.tsx:160) :: --uui-util-red-700": {
+  "error-badge": {
     "dracula light": 4.018,
     "dracula dark": 3.76,
     "nord dark": 3.687,
@@ -118,7 +118,7 @@
     "everforest light": 3.923,
     "everforest dark": 3.71
   },
-  "Destructive secondary button (button.tsx:112) :: --uui-text-error-primary": {
+  "destructive-secondary-button": {
     "dracula dark": 4.535,
     "nord dark": 4.59,
     "gruvbox dark": 4.573,
@@ -129,7 +129,7 @@
     "catppuccin dark": 7.573,
     "everforest dark": 4.582
   },
-  "Error callout in a card (SettingsPage.tsx:824) :: --uui-text-error-primary": {
+  "error-callout-in-a-card": {
     "dracula light": 4.018,
     "dracula dark": 3.76,
     "nord dark": 3.687,
@@ -147,7 +147,7 @@
     "everforest light": 3.923,
     "everforest dark": 3.71
   },
-  "Textarea placeholder (Controls.tsx:266) :: --muted-foreground/0.75": {
+  "textarea-placeholder": {
     "dracula light": 3.219,
     "gruvbox light": 2.903,
     "github light": 3.496,
@@ -156,7 +156,7 @@
     "catppuccin light": 2.996,
     "everforest light": 2.986
   },
-  "Input placeholder (input.tsx:171) :: --uui-text-placeholder": {
+  "input-placeholder": {
     "dracula light": 4.893,
     "gruvbox light": 4.687,
     "github light": 6.118,
@@ -165,7 +165,7 @@
     "catppuccin light": 4.558,
     "everforest light": 4.578
   },
-  "Menu item addon (dropdown.tsx:174) :: --uui-text-quaternary": {
+  "menu-item-addon": {
     "dracula light": 4.893,
     "gruvbox light": 4.687,
     "github light": 6.118,
@@ -174,7 +174,7 @@
     "catppuccin light": 4.558,
     "everforest light": 4.578
   },
-  "Palette row hint (CommandPalette.tsx:326) :: --muted-foreground": {
+  "palette-row-hint": {
     "dracula light": 4.893,
     "gruvbox light": 4.687,
     "github light": 6.118,
@@ -183,7 +183,7 @@
     "catppuccin light": 4.558,
     "everforest light": 4.578
   },
-  "Focused palette row hint (CommandPalette.tsx:326) :: --muted-foreground": {
+  "focused-palette-row-hint": {
     "dracula light": 4.217,
     "gruvbox light": 3.659,
     "github light": 5.124,
@@ -192,7 +192,7 @@
     "catppuccin light": 3.691,
     "everforest light": 3.892
   },
-  "Palette shortcut key (CommandPalette.tsx:296) :: --muted-foreground": {
+  "palette-shortcut-key": {
     "dracula light": 4.747,
     "gruvbox light": 4.106,
     "github light": 5.753,
@@ -201,7 +201,7 @@
     "catppuccin light": 4.558,
     "everforest light": 4.578
   },
-  "Dialog description (Overlay.tsx:69) :: --muted-foreground": {
+  "dialog-description": {
     "dracula light": 4.893,
     "gruvbox light": 4.687,
     "github light": 6.118,
@@ -210,7 +210,7 @@
     "catppuccin light": 4.558,
     "everforest light": 4.578
   },
-  "Error callout in a dialog (AdoptDialog.tsx:126) :: --uui-text-error-primary": {
+  "error-callout-in-a-dialog": {
     "dracula light": 3.978,
     "dracula dark": 3.708,
     "nord dark": 3.632,
@@ -228,7 +228,7 @@
     "everforest light": 3.905,
     "everforest dark": 3.673
   },
-  "Single-variant note (AppShell.tsx:342) :: --muted-foreground": {
+  "single-variant-note": {
     "dracula light": 4.809,
     "gruvbox light": 4.141,
     "github light": 5.782,
@@ -237,7 +237,7 @@
     "catppuccin light": 4.237,
     "everforest light": 4.412
   },
-  "Bar tertiary button, e.g. Sandbox Tools (AppShell.tsx:363, :392) :: --uui-text-tertiary": {
+  "bar-tertiary-button": {
     "dracula light": 4.279,
     "gruvbox light": 3.701,
     "github light": 5.171,
@@ -246,7 +246,7 @@
     "catppuccin light": 3.746,
     "everforest light": 3.938
   },
-  "Focused activity row detail (ActivityPage.tsx:466) :: --uui-text-tertiary": {
+  "focused-activity-row-detail": {
     "dracula light": 4.217,
     "gruvbox light": 3.659,
     "github light": 5.124,
@@ -255,7 +255,7 @@
     "catppuccin light": 3.691,
     "everforest light": 3.892
   },
-  "Focused activity row time (ActivityPage.tsx:471) :: --uui-text-quaternary": {
+  "focused-activity-row-time": {
     "dracula light": 4.217,
     "gruvbox light": 3.659,
     "github light": 5.124,
@@ -264,7 +264,7 @@
     "catppuccin light": 3.691,
     "everforest light": 3.892
   },
-  "Destructive button (button.tsx:103) :: --destructive-foreground": {
+  "destructive-button": {
     "dracula dark": 5.476,
     "nord dark": 5.684,
     "gruvbox dark": 5.822,
@@ -275,7 +275,7 @@
     "catppuccin dark": 7.083,
     "everforest dark": 5.271
   },
-  "Destructive button hover (button.tsx:103) :: --destructive-foreground": {
+  "destructive-button-hover": {
     "dracula dark": 6.725,
     "nord dark": 6.927,
     "gruvbox dark": 7.034,
