@@ -294,5 +294,41 @@
     "ayu dark": 5.863,
     "catppuccin dark": 8.712,
     "everforest dark": 6.503
+  },
+  "quick-actions-button": {
+    "dracula light": 4.867,
+    "gruvbox light": 4.518,
+    "github light": 6.016,
+    "solarized light": 4.462,
+    "ayu light": 4.597,
+    "catppuccin light": 4.46,
+    "everforest light": 4.528
+  },
+  "dialog-footer-text": {
+    "dracula light": 4.776,
+    "gruvbox light": 4.218,
+    "github light": 5.825,
+    "solarized light": 4.173,
+    "ayu light": 4.571,
+    "catppuccin light": 4.256,
+    "everforest light": 4.414
+  },
+  "select-placeholder": {
+    "dracula light": 5.372,
+    "gruvbox light": 4.585,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.667,
+    "catppuccin light": 4.802,
+    "everforest light": 4.785
+  },
+  "palette-search-placeholder": {
+    "dracula light": 4.893,
+    "gruvbox light": 4.687,
+    "github light": 6.118,
+    "solarized light": 4.619,
+    "ayu light": 4.608,
+    "catppuccin light": 4.558,
+    "everforest light": 4.578
   }
 }
