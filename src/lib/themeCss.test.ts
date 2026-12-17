@@ -95,25 +95,34 @@ describe("Valeon's selected-item fill", () => {
   // in menus, selects and the palette (on --popover, with --card around
   // them), and the sandbox, update and onboarding bars (on --background).
   // Dark themes must make it stand out as much as Valeon dark does on each
-  // surface: sidebar 1.2092, card and popover 1.0508, background 1.1486.
+  // surface: sidebar 1.2092, card and popover 1.0509, background 1.1487.
   // Light themes are held to Valeon light's smallest ratio across those
   // surfaces, 1.1183 (on the sidebar): matching every surface would push
   // brand text on the fill below 4.5:1.
   const ratioOn = (decls: Record<string, string>, surface: string) =>
     contrastRatio(decls["--sidebar-accent"] ?? "", decls[`--${surface}`] ?? "");
 
+  /**
+   * A bar pins Valeon's ratio rounded up to 4 decimals: never below it, so a
+   * fill can't stand out less than Valeon's, and at most 1e-4 above.
+   */
+  const expectPinned = (bar: number, valeon: number) => {
+    expect(bar).toBeGreaterThanOrEqual(valeon);
+    expect(bar - valeon).toBeLessThan(1e-4);
+  };
+
   it("records Valeon dark's ratio on each surface", () => {
-    expect(SELECTED_FILL_BARS.dark.sidebar).toBeCloseTo(
+    expectPinned(
+      SELECTED_FILL_BARS.dark.sidebar,
       ratioOn(DARK_CASCADE, "sidebar"),
-      4,
     );
-    expect(SELECTED_FILL_BARS.dark.card).toBeCloseTo(
-      Math.min(ratioOn(DARK_CASCADE, "card"), ratioOn(DARK_CASCADE, "popover")),
-      4,
+    expectPinned(
+      SELECTED_FILL_BARS.dark.card,
+      Math.max(ratioOn(DARK_CASCADE, "card"), ratioOn(DARK_CASCADE, "popover")),
     );
-    expect(SELECTED_FILL_BARS.dark.background).toBeCloseTo(
+    expectPinned(
+      SELECTED_FILL_BARS.dark.background,
       ratioOn(DARK_CASCADE, "background"),
-      4,
     );
   });
 
@@ -124,7 +133,7 @@ describe("Valeon's selected-item fill", () => {
       ),
     );
     for (const surface of ["sidebar", "card", "background"] as const) {
-      expect(SELECTED_FILL_BARS.light[surface]).toBeCloseTo(smallest, 4);
+      expectPinned(SELECTED_FILL_BARS.light[surface], smallest);
     }
   });
 });

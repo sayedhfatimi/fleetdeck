@@ -235,7 +235,7 @@ export const SELECTED_FILL_BARS: Record<
   Record<"sidebar" | "card" | "background", number>
 > = {
   light: { sidebar: 1.1183, card: 1.1183, background: 1.1183 },
-  dark: { sidebar: 1.2092, card: 1.0508, background: 1.1486 },
+  dark: { sidebar: 1.2092, card: 1.0509, background: 1.1487 },
 };
 
 /** The weakest tint of primary on the sidebar that meets the bars above. */
