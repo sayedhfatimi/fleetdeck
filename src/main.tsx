@@ -1,7 +1,11 @@
 import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { revealMainWindow, setWindowBackground } from "@/lib/tauri";
-import { cssColorToHex, revealAfterPaint } from "@/lib/windowReveal";
+import {
+  cssColorToHex,
+  prepareReveal,
+  revealAfterPaint,
+} from "@/lib/windowReveal";
 import { App } from "./App";
 import "./index.css";
 
@@ -9,13 +13,13 @@ import "./index.css";
 // page's colour (set by the start-up script in index.html), so the frame
 // shown before the page paints is the theme's background, not the dark
 // default in tauri.conf.json. The reveal waits for this.
-const launchBackground = cssColorToHex(
-  getComputedStyle(document.documentElement).backgroundColor,
-);
-const backgroundReady = (
-  launchBackground ? setWindowBackground(launchBackground) : Promise.resolve()
-).catch((err) => {
-  console.warn("Couldn't set the window background", err);
+const revealWhenBackgroundSet = prepareReveal({
+  background: cssColorToHex(
+    getComputedStyle(document.documentElement).backgroundColor,
+  ),
+  setBackground: setWindowBackground,
+  reveal: revealMainWindow,
+  warn: (message, err) => console.warn(message, err),
 });
 
 /** Shows the desktop window (created hidden) once the first render has painted. */
@@ -28,11 +32,7 @@ function RevealWindow() {
         setTimer: (cb, ms) => window.setTimeout(cb, ms),
         clearTimer: (id) => window.clearTimeout(id),
         reveal: () => {
-          backgroundReady
-            .then(() => revealMainWindow())
-            .catch((err) => {
-              console.warn("Couldn't reveal the window", err);
-            });
+          void revealWhenBackgroundSet();
         },
       }),
     [],
