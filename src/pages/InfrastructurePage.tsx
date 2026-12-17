@@ -12,10 +12,21 @@ import {
   Trash01,
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { type ReactNode, useEffect, useState } from "react";
+import {
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type SyntheticEvent,
+  useEffect,
+  useState,
+} from "react";
 import { AdoptDialog } from "@/components/adopt/AdoptDialog";
 import { Tabs } from "@/components/application/tabs/tabs";
-import { ContextMenu, Dropdown } from "@/components/base/dropdown/context-menu";
+import {
+  ContextMenuOverlay,
+  Dropdown,
+  useContextMenu,
+} from "@/components/base/dropdown/context-menu";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -32,6 +43,7 @@ import {
 } from "@/lib/providerCatalog";
 import { canRefresh, refreshWithToast } from "@/lib/refresh";
 import { canCreateReservedIp } from "@/lib/reservedIp";
+import { hasSelectionWithin } from "@/lib/selection";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
 type InfraTab = "keys" | "firewalls" | "ips" | "images";
@@ -105,7 +117,9 @@ const FIREWALL_PRESETS: readonly FirewallPreset[] = [
 
 /**
  * A resource card's right-click menu: "Refresh from Provider" where
- * convex-fleet would read the row; a plain card otherwise.
+ * convex-fleet would read the row; a plain card otherwise. With text of the
+ * card selected, the right-click is left to the app-wide menu, so its Copy
+ * stays in reach.
  */
 function ResourceCardMenu({
   resource,
@@ -118,21 +132,42 @@ function ResourceCardMenu({
   onRefresh: () => void;
   children: ReactNode;
 }) {
+  const menu = useContextMenu<undefined>();
   if (!canRefresh(resource)) return <>{children}</>;
+  const trigger = menu.getTriggerProps(undefined);
+  // Only events from the card itself open the menu.
+  const fromCard = (event: SyntheticEvent<HTMLElement>) =>
+    event.currentTarget.contains(event.target as Node);
+  const props = {
+    onContextMenu: (event: MouseEvent<HTMLElement>) => {
+      if (!fromCard(event)) return;
+      if (hasSelectionWithin(window.getSelection(), event.currentTarget)) {
+        return;
+      }
+      trigger.onContextMenu(event);
+    },
+    onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (fromCard(event)) trigger.onKeyDown(event);
+    },
+  };
   return (
-    <ContextMenu
-      ariaLabel={`Context menu for ${label}`}
-      onAction={(key) => {
-        if (key === "refresh") onRefresh();
-      }}
-      menu={
+    <>
+      <div {...props}>{children}</div>
+      <ContextMenuOverlay
+        isOpen={menu.isOpen}
+        onOpenChange={menu.setOpen}
+        point={menu.point}
+        anchorRef={menu.anchorRef}
+        ariaLabel={`Context menu for ${label}`}
+        onAction={(key) => {
+          if (key === "refresh") onRefresh();
+        }}
+      >
         <Dropdown.Item id="refresh" icon={RefreshCcw01}>
           Refresh from Provider
         </Dropdown.Item>
-      }
-    >
-      {children}
-    </ContextMenu>
+      </ContextMenuOverlay>
+    </>
   );
 }
 
