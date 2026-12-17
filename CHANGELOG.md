@@ -9,11 +9,11 @@
 - FleetDeck no longer shows a dark window at launch when a light theme is in use: the window appears once the app has drawn itself.
 - Tooltips have a thin border in themes where they would otherwise blend into the page or cards: Nord, One Dark Pro, Solarized dark, Ayu dark and Catppuccin Mocha. Valeon is unchanged.
 - The colour swatches in the theme picker have a visible outline on dark backgrounds, so Valeon's dark green no longer disappears.
-- With text selected in a server row (Instances and Dashboard), right-click opens the app's menu with Copy instead of the row's own menu.
+- Right-clicking selected text in a server row (Instances and Dashboard) opens the app's menu with Copy instead of the row's own menu.
 
 ### Added
 
-- "Refresh from Provider" on servers, reserved IPs and images: right-click a row, or use the button in the instance details or on the card, to ask the cloud provider for that resource's current state now. A notification confirms the request or says why it couldn't be made. With text selected on a card, right-click still offers Copy.
+- "Refresh from Provider" on servers, reserved IPs and images: right-click a row, or use the button in the instance details or on the card, to ask the cloud provider for that resource's current state now. A notification confirms the request or says why it couldn't be made. Right-clicking selected text on a card still offers Copy.
 
 ### Changed
 
