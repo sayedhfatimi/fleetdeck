@@ -94,8 +94,8 @@ export function InstancesPage({
   const [probing, setProbing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
-  // With text of a row selected, a right-click goes to the app-wide menu
-  // (Copy) instead of the row's own.
+  // A right-click on a row's selected text goes to the app-wide menu (Copy)
+  // instead of the row's own.
   const rowTrigger = (srv: ResourceInfo) => {
     const props = rowMenu.getTriggerProps(srv);
     return {
