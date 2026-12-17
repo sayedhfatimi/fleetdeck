@@ -16,6 +16,7 @@ import type * as fleetEventText from "../fleetEventText.js";
 import type * as http from "../http.js";
 import type * as infrastructure from "../infrastructure.js";
 import type * as reconciliation from "../reconciliation.js";
+import type * as refreshRules from "../refreshRules.js";
 import type * as servers from "../servers.js";
 import type * as settings from "../settings.js";
 import type * as sim_hetzner from "../sim/hetzner.js";
@@ -37,6 +38,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   infrastructure: typeof infrastructure;
   reconciliation: typeof reconciliation;
+  refreshRules: typeof refreshRules;
   servers: typeof servers;
   settings: typeof settings;
   "sim/hetzner": typeof sim_hetzner;

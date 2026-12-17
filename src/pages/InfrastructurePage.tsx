@@ -1,4 +1,5 @@
 import { api } from "@convex/_generated/api";
+import type { ResourceInfo } from "@sayedhfatimi/convex-fleet";
 import {
   Camera01,
   Copy01,
@@ -6,13 +7,15 @@ import {
   Globe02,
   Key01,
   Plus,
+  RefreshCcw01,
   Shield01,
   Trash01,
 } from "@untitledui/icons";
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { AdoptDialog } from "@/components/adopt/AdoptDialog";
 import { Tabs } from "@/components/application/tabs/tabs";
+import { ContextMenu, Dropdown } from "@/components/base/dropdown/context-menu";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -27,6 +30,7 @@ import {
   getDefaultLocation,
   getLocationOptions,
 } from "@/lib/providerCatalog";
+import { canRefresh, refreshWithToast } from "@/lib/refresh";
 import { canCreateReservedIp } from "@/lib/reservedIp";
 import { type LocalSshKey, readLocalSshKeys } from "@/lib/tauri";
 
@@ -99,6 +103,63 @@ const FIREWALL_PRESETS: readonly FirewallPreset[] = [
   },
 ];
 
+/**
+ * A resource card's right-click menu: "Refresh from Provider" where
+ * convex-fleet would read the row; a plain card otherwise.
+ */
+function ResourceCardMenu({
+  resource,
+  label,
+  onRefresh,
+  children,
+}: {
+  resource: ResourceInfo;
+  label: string;
+  onRefresh: () => void;
+  children: ReactNode;
+}) {
+  if (!canRefresh(resource)) return <>{children}</>;
+  return (
+    <ContextMenu
+      ariaLabel={`Context menu for ${label}`}
+      onAction={(key) => {
+        if (key === "refresh") onRefresh();
+      }}
+      menu={
+        <Dropdown.Item id="refresh" icon={RefreshCcw01}>
+          Refresh from Provider
+        </Dropdown.Item>
+      }
+    >
+      {children}
+    </ContextMenu>
+  );
+}
+
+/** The card's own Refresh button, shown where the menu offers it. */
+function RefreshButton({
+  resource,
+  label,
+  onRefresh,
+}: {
+  resource: ResourceInfo;
+  label: string;
+  onRefresh: () => void;
+}) {
+  if (!canRefresh(resource)) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="xs"
+      aria-label={`Refresh ${label} from provider`}
+      title="Refresh from Provider"
+      onClick={onRefresh}
+    >
+      <RefreshCcw01 className="size-4" />
+    </Button>
+  );
+}
+
 export function InfrastructurePage() {
   const [tab, setTab] = useState<InfraTab>("keys");
   const [adoptOpen, setAdoptOpen] = useState(false);
@@ -124,6 +185,9 @@ export function InfrastructurePage() {
   const createReservedIp = useMutation(api.servers.createReservedIp);
   const deleteResource = useMutation(api.servers.deleteResource);
   const copyImage = useMutation(api.servers.copyImage);
+  const refreshResource = useMutation(api.servers.refreshResource);
+  const refresh = (r: ResourceInfo, label: string) => () =>
+    void refreshWithToast(() => refreshResource({ id: r.id }), label);
 
   // Key Set state
   const [ksName, setKsName] = useState("");
@@ -601,31 +665,45 @@ export function InfrastructurePage() {
                 />
               ) : (
                 (ipsPage?.page ?? []).map((ip) => (
-                  <Card key={ip.id} className="p-4">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-semibold text-text-primary select-text">
-                            {ip.ip ?? ip.name}
-                          </span>
-                          <ProviderBadge provider={ip.provider} />
-                          <StatusBadge status={ip.status} />
+                  <ResourceCardMenu
+                    key={ip.id}
+                    resource={ip}
+                    label={ip.ip ?? ip.name}
+                    onRefresh={refresh(ip, ip.ip ?? ip.name)}
+                  >
+                    <Card className="p-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-semibold text-text-primary select-text">
+                              {ip.ip ?? ip.name}
+                            </span>
+                            <ProviderBadge provider={ip.provider} />
+                            <StatusBadge status={ip.status} />
+                          </div>
+                          <div className="mt-1 text-xs text-text-tertiary">
+                            {formatLocationName(ip.provider, ip.location)} ·{" "}
+                            <span className="font-mono">{ip.name}</span>
+                          </div>
                         </div>
-                        <div className="mt-1 text-xs text-text-tertiary">
-                          {formatLocationName(ip.provider, ip.location)} ·{" "}
-                          <span className="font-mono">{ip.name}</span>
+                        <div className="flex items-center gap-1">
+                          <RefreshButton
+                            resource={ip}
+                            label={ip.ip ?? ip.name}
+                            onRefresh={refresh(ip, ip.ip ?? ip.name)}
+                          />
+                          <Button
+                            variant="ghost"
+                            size="xs"
+                            disabled={ip.protected}
+                            onClick={() => void deleteResource({ id: ip.id })}
+                          >
+                            <Trash01 className="size-4 text-text-error-primary" />
+                          </Button>
                         </div>
                       </div>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        disabled={ip.protected}
-                        onClick={() => void deleteResource({ id: ip.id })}
-                      >
-                        <Trash01 className="size-4 text-text-error-primary" />
-                      </Button>
-                    </div>
-                  </Card>
+                    </Card>
+                  </ResourceCardMenu>
                 ))
               )}
             </div>
@@ -643,70 +721,84 @@ export function InfrastructurePage() {
               />
             ) : (
               (imagesPage?.page ?? []).map((img) => (
-                <Card key={img.id} className="p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
+                <ResourceCardMenu
+                  key={img.id}
+                  resource={img}
+                  label={img.name}
+                  onRefresh={refresh(img, img.name)}
+                >
+                  <Card className="p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-text-primary">
+                            {img.name}
+                          </span>
+                          <ProviderBadge provider={img.provider} />
+                          <StatusBadge status={img.status} />
+                        </div>
+                        <div className="mt-1 text-xs text-text-tertiary">
+                          Location:{" "}
+                          {img.location
+                            ? formatLocationName(img.provider, img.location)
+                            : "Global"}{" "}
+                          ·{" "}
+                          <span className="font-mono select-text">
+                            {img.id}
+                          </span>
+                        </div>
+                      </div>
                       <div className="flex items-center gap-2">
-                        <span className="font-medium text-text-primary">
-                          {img.name}
-                        </span>
-                        <ProviderBadge provider={img.provider} />
-                        <StatusBadge status={img.status} />
-                      </div>
-                      <div className="mt-1 text-xs text-text-tertiary">
-                        Location:{" "}
-                        {img.location
-                          ? formatLocationName(img.provider, img.location)
-                          : "Global"}{" "}
-                        ·{" "}
-                        <span className="font-mono select-text">{img.id}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Select
-                        aria-label={`Copy target location for ${img.name}`}
-                        className="h-8 w-56"
-                        placeholder="Target location…"
-                        value={copyTarget[img.id] ?? ""}
-                        onChange={(e) =>
-                          setCopyTarget({
-                            ...copyTarget,
-                            [img.id]: e.target.value,
-                          })
-                        }
-                      >
-                        <option value="">Select destination…</option>
-                        {getLocationOptions(img.provider).map((loc) => (
-                          <option key={loc.value} value={loc.value}>
-                            {loc.label}
-                          </option>
-                        ))}
-                      </Select>
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        disabled={!copyTarget[img.id]?.trim()}
-                        onClick={() => {
-                          const loc = copyTarget[img.id]?.trim();
-                          if (loc) {
-                            void copyImage({ image: img.id, location: loc });
+                        <Select
+                          aria-label={`Copy target location for ${img.name}`}
+                          className="h-8 w-56"
+                          placeholder="Target location…"
+                          value={copyTarget[img.id] ?? ""}
+                          onChange={(e) =>
+                            setCopyTarget({
+                              ...copyTarget,
+                              [img.id]: e.target.value,
+                            })
                           }
-                        }}
-                        iconLeading={<Copy01 className="size-3.5" />}
-                      >
-                        Copy
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="xs"
-                        disabled={img.protected}
-                        onClick={() => void deleteResource({ id: img.id })}
-                      >
-                        <Trash01 className="size-4 text-text-error-primary" />
-                      </Button>
+                        >
+                          <option value="">Select destination…</option>
+                          {getLocationOptions(img.provider).map((loc) => (
+                            <option key={loc.value} value={loc.value}>
+                              {loc.label}
+                            </option>
+                          ))}
+                        </Select>
+                        <Button
+                          variant="secondary"
+                          size="xs"
+                          disabled={!copyTarget[img.id]?.trim()}
+                          onClick={() => {
+                            const loc = copyTarget[img.id]?.trim();
+                            if (loc) {
+                              void copyImage({ image: img.id, location: loc });
+                            }
+                          }}
+                          iconLeading={<Copy01 className="size-3.5" />}
+                        >
+                          Copy
+                        </Button>
+                        <RefreshButton
+                          resource={img}
+                          label={img.name}
+                          onRefresh={refresh(img, img.name)}
+                        />
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          disabled={img.protected}
+                          onClick={() => void deleteResource({ id: img.id })}
+                        >
+                          <Trash01 className="size-4 text-text-error-primary" />
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </Card>
+                  </Card>
+                </ResourceCardMenu>
               ))
             )}
           </div>
