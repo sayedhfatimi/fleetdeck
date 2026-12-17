@@ -150,3 +150,27 @@ describe("placeholder token", () => {
     );
   });
 });
+
+describe("placeholder wiring", () => {
+  // The token only matters if the textarea uses it and Tailwind maps it.
+  const controls = readFileSync(
+    path.resolve(process.cwd(), "src/components/ui/Controls.tsx"),
+    "utf8",
+  );
+  const textarea = controls.slice(controls.indexOf("export function Textarea"));
+
+  it("the textarea draws its placeholder in the placeholder colour", () => {
+    const className = textarea.match(/"([^"]*placeholder:[^"]*)"/)?.[1] ?? "";
+    expect(className.split(/\s+/)).toContain(
+      "placeholder:text-input-placeholder",
+    );
+    // Not the old muted-at-75% class (split so Tailwind doesn't emit it).
+    expect(className).not.toContain(["muted", "foreground/75"].join("-"));
+  });
+
+  it("maps the Tailwind colour to the placeholder token", () => {
+    expect(CSS).toMatch(
+      /--color-input-placeholder:\s*hsl\(var\(--placeholder\)\);/,
+    );
+  });
+});
