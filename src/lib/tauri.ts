@@ -117,6 +117,12 @@ export async function setWindowTheme(
   await invoke("set_window_theme", { mode });
 }
 
+/** Shows the desktop window, which starts hidden, once the page has painted. */
+export async function revealMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("reveal_main_window");
+}
+
 export async function readLocalSshKeys(): Promise<LocalSshKey[]> {
   if (!isTauriRuntime()) return [];
   return await invoke<LocalSshKey[]>("read_local_ssh_keys");

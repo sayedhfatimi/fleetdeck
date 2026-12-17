@@ -1,3 +1,5 @@
+use crate::launch_reveal::LaunchReveal;
+use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -12,7 +14,18 @@ pub struct TrayHandles<R: Runtime> {
     pub status_item: MenuItem<R>,
 }
 
+/// Shows and focuses the main window at the user's request (tray, second
+/// launch). Also counts as the launch reveal, so the launch fallback won't
+/// show the window again after the user hides it.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(reveal) = app.try_state::<Arc<LaunchReveal>>() {
+        reveal.mark_revealed();
+    }
+    focus_main_window(app);
+}
+
+/// Shows, unminimises and focuses the main window.
+pub fn focus_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

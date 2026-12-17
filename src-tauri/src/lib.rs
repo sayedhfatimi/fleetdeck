@@ -1,5 +1,6 @@
 mod convex_sidecar;
 mod keyring_store;
+mod launch_reveal;
 mod power_events;
 mod secret_broker;
 mod ssh_tools;
@@ -8,6 +9,7 @@ mod updater;
 
 use convex_sidecar::{BackendConfig, ConvexSidecar};
 use keyring_store::{CredentialStatus, KeyringStore, ProviderCredentials};
+use launch_reveal::LaunchReveal;
 use ssh_tools::LocalSshKey;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -118,6 +120,13 @@ fn set_window_theme(app: AppHandle, mode: String) {
     }
 }
 
+/// The frontend has painted: show the window, which starts hidden. Only the
+/// first reveal shows it (see `launch_reveal`).
+#[tauri::command]
+fn reveal_main_window(app: AppHandle, reveal: State<'_, Arc<LaunchReveal>>) {
+    reveal.reveal_once(|| tray::focus_main_window(&app));
+}
+
 #[tauri::command]
 fn read_local_ssh_keys() -> Vec<LocalSshKey> {
     ssh_tools::read_local_ssh_keys()
@@ -209,6 +218,8 @@ pub fn run() {
     let close_to_tray = Arc::new(AtomicBool::new(true));
     let tray_handles: Arc<Mutex<Option<TrayHandles<tauri::Wry>>>> = Arc::new(Mutex::new(None));
     let updater_state: Arc<Mutex<UpdaterState>> = Arc::new(Mutex::new(UpdaterState::default()));
+    let launch_reveal = Arc::new(LaunchReveal::default());
+    let reveal_for_setup = launch_reveal.clone();
 
     let sidecar_for_setup = sidecar_holder.clone();
     let config_for_setup = backend_config.clone();
@@ -236,6 +247,7 @@ pub fn run() {
             tray: tray_handles,
             updater: updater_state,
         })
+        .manage(launch_reveal)
         .invoke_handler(tauri::generate_handler![
             get_backend_config,
             set_provider_credential,
@@ -244,6 +256,7 @@ pub fn run() {
             set_close_to_tray,
             update_tray_summary,
             set_window_theme,
+            reveal_main_window,
             read_local_ssh_keys,
             probe_tcp_port,
             open_ssh_terminal,
@@ -254,6 +267,20 @@ pub fn run() {
             quit_app,
         ])
         .setup(move |app| {
+            // The window starts hidden; the frontend shows it once it has
+            // painted. If it never does, show it anyway.
+            let reveal_handle = app.handle().clone();
+            launch_reveal::spawn_fallback(
+                reveal_for_setup,
+                launch_reveal::FALLBACK_DELAY,
+                move || {
+                    eprintln!(
+                        "FleetDeck: the page didn't signal it had painted; showing the window"
+                    );
+                    tray::focus_main_window(&reveal_handle);
+                },
+            );
+
             if let Ok(handles) = tray::setup_tray(app.handle()) {
                 if let Ok(mut guard) = tray_for_setup.lock() {
                     *guard = Some(handles);
