@@ -303,6 +303,14 @@ export const TEXT_PAIRS: readonly TextPair[] = [
     exempt: { light: 4.16 },
   },
   {
+    id: "menu-item-addon-focused",
+    where:
+      "Menu item addon on a focused or hovered item, e.g. the context menu's shortcuts and firewall preset summaries (dropdown.tsx:174 on :128, :130; AppShell.tsx:421, InfrastructurePage.tsx:390)",
+    text: "--uui-text-quaternary",
+    on: HOVER,
+    exempt: { light: 3.54 },
+  },
+  {
     id: "destructive-menu-item-focused",
     where: "Destructive menu item, focused (dropdown.tsx:166)",
     text: "--uui-text-error-primary-hover",
