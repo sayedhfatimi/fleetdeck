@@ -36,6 +36,23 @@ impl LaunchReveal {
     }
 }
 
+/// The page's background as an opaque `#RRGGBB`, for the window and webview
+/// background, so the frame shown before the page paints matches it. `None`
+/// for anything else: a translucent value would make the window see-through.
+pub fn parse_background(color: &str) -> Option<tauri::window::Color> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some(tauri::window::Color(
+        channel(0)?,
+        channel(2)?,
+        channel(4)?,
+        0xFF,
+    ))
+}
+
 /// After `delay`, runs `show` unless the window was revealed meanwhile.
 /// The handle's result says whether the fallback showed it.
 pub fn spawn_fallback(
@@ -102,6 +119,33 @@ mod tests {
         reveal.mark_revealed();
         assert!(!fallback.join().unwrap());
         assert_eq!(shown.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn parses_an_opaque_hex_background() {
+        assert_eq!(
+            parse_background("#F2F8F4"),
+            Some(tauri::window::Color(0xF2, 0xF8, 0xF4, 0xFF))
+        );
+        assert_eq!(
+            parse_background("#161d19"),
+            Some(tauri::window::Color(0x16, 0x1D, 0x19, 0xFF))
+        );
+    }
+
+    #[test]
+    fn rejects_anything_but_an_opaque_hex_background() {
+        for bad in [
+            "",
+            "#FFF",
+            "F2F8F4",
+            "#F2F8F400",
+            "#GGGGGG",
+            "rgb(1, 2, 3)",
+            "#F2F8F",
+        ] {
+            assert_eq!(parse_background(bad), None, "{bad}");
+        }
     }
 
     #[test]

@@ -120,6 +120,22 @@ fn set_window_theme(app: AppHandle, mode: String) {
     }
 }
 
+/// Paints the window and webview background in the page's colour (the active
+/// theme's), so the frame shown before the page paints matches it instead of
+/// `backgroundColor` in tauri.conf.json. The page calls this before anything
+/// can show the window.
+#[tauri::command]
+fn set_launch_background(app: AppHandle, color: String) -> Result<(), String> {
+    let parsed = launch_reveal::parse_background(&color)
+        .ok_or_else(|| format!("not an opaque #RRGGBB colour: {color}"))?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "no main window".to_string())?;
+    window
+        .set_background_color(Some(parsed))
+        .map_err(|e| e.to_string())
+}
+
 /// The frontend has painted: show the window, which starts hidden. Only the
 /// first reveal shows it (see `launch_reveal`).
 #[tauri::command]
@@ -256,6 +272,7 @@ pub fn run() {
             set_close_to_tray,
             update_tray_summary,
             set_window_theme,
+            set_launch_background,
             reveal_main_window,
             read_local_ssh_keys,
             probe_tcp_port,
