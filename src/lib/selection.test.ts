@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { hasSelectionWithin } from "./selection";
+import { describe, expect, it, vi } from "vitest";
+import { hasSelectionWithin, yieldingToSelection } from "./selection";
 
 const inside = { id: "inside" };
 const outside = { id: "outside" };
@@ -27,5 +27,23 @@ describe("hasSelectionWithin", () => {
     expect(hasSelectionWithin(sel("  \n", inside), card)).toBe(false);
     expect(hasSelectionWithin(sel("text", outside), card)).toBe(false);
     expect(hasSelectionWithin(sel("text", null), card)).toBe(false);
+  });
+});
+
+describe("yieldingToSelection", () => {
+  const event = { currentTarget: card };
+
+  it("opens the row's own menu when no text of the row is selected", () => {
+    const open = vi.fn();
+    yieldingToSelection(open, () => sel("text", outside))(event);
+    yieldingToSelection(open, () => null)(event);
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledWith(event);
+  });
+
+  it("leaves the right-click to the app-wide menu with text of the row selected", () => {
+    const open = vi.fn();
+    yieldingToSelection(open, () => sel("100.64.0.1", inside))(event);
+    expect(open).not.toHaveBeenCalled();
   });
 });

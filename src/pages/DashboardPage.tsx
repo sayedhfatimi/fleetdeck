@@ -42,6 +42,7 @@ import { runWithToast } from "@/lib/feedback";
 import { formatLocationName } from "@/lib/providerCatalog";
 import { canRefresh, refreshWithToast } from "@/lib/refresh";
 import { availableActions } from "@/lib/resourceActions";
+import { yieldingToSelection } from "@/lib/selection";
 
 export function DashboardPage({
   onNavigate,
@@ -83,6 +84,15 @@ export function DashboardPage({
   const updateDeckSettings = useMutation(api.settings.updateDeckSettings);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
+  // With text of a row selected, a right-click goes to the app-wide menu
+  // (Copy) instead of the row's own.
+  const rowTrigger = (srv: ResourceInfo) => {
+    const props = rowMenu.getTriggerProps(srv);
+    return {
+      ...props,
+      onContextMenu: yieldingToSelection(props.onContextMenu),
+    };
+  };
 
   const ssh = useServerSsh();
 
@@ -455,7 +465,7 @@ export function DashboardPage({
                   {activeServers.slice(0, 8).map((srv) => (
                     <tr
                       key={srv.id}
-                      {...rowMenu.getTriggerProps(srv)}
+                      {...rowTrigger(srv)}
                       className="hover:bg-bg-secondary/60 transition-colors"
                     >
                       <td className="px-5 py-3.5">
