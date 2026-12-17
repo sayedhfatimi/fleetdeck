@@ -9,6 +9,7 @@ import {
   LockUnlocked01,
   Plus,
   Power01,
+  RefreshCcw01,
   RefreshCw01,
   Server04,
   TerminalBrowser,
@@ -46,6 +47,7 @@ import {
   getLocationOptions,
   getServerTypeOptions,
 } from "@/lib/providerCatalog";
+import { canRefresh, refreshWithToast } from "@/lib/refresh";
 import {
   availableActions,
   isGone,
@@ -82,6 +84,7 @@ export function InstancesPage({
   const setProtected = useMutation(api.servers.setProtected);
   const deleteResource = useMutation(api.servers.deleteResource);
   const snapshotServer = useMutation(api.servers.snapshotServer);
+  const refreshResource = useMutation(api.servers.refreshResource);
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showDestroyed, setShowDestroyed] = useState(false);
@@ -136,6 +139,9 @@ export function InstancesPage({
       },
     );
 
+  const refreshServer = (srv: Pick<ResourceInfo, "id" | "name">) =>
+    refreshWithToast(() => refreshResource({ id: srv.id }), srv.name);
+
   const destroyWithToast = (srv: Pick<ResourceInfo, "id" | "name">) =>
     runWithToast(() => deleteResource({ id: srv.id }), {
       success: `Destroying ${srv.name}`,
@@ -148,6 +154,10 @@ export function InstancesPage({
     if (action === "inspect") {
       setSelectedId(srv.id);
       setSshReachable(null);
+      return;
+    }
+    if (action === "refresh") {
+      if (canRefresh(srv)) void refreshServer(srv);
       return;
     }
     if (!allowed.has(action as never)) return;
@@ -184,7 +194,9 @@ export function InstancesPage({
 
   const rowItems = (srv: ResourceInfo, verbose: boolean) => {
     const allowed = availableActions(srv);
+    const refreshable = canRefresh(srv);
     const hasLifecycle =
+      refreshable ||
       allowed.has("snapshot") ||
       allowed.has("reboot") ||
       allowed.has("power-on") ||
@@ -208,6 +220,11 @@ export function InstancesPage({
           </Dropdown.Item>
         )}
         {allowed.has("open-ssh") && hasLifecycle && <Dropdown.Separator />}
+        {refreshable && (
+          <Dropdown.Item id="refresh" icon={RefreshCcw01}>
+            Refresh from Provider
+          </Dropdown.Item>
+        )}
         {allowed.has("snapshot") && (
           <Dropdown.Item id="snapshot" icon={Camera01}>
             Snapshot
@@ -966,6 +983,16 @@ export function InstancesPage({
                     Lifecycle Controls
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {canRefresh(selected) && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void refreshServer(selected)}
+                        iconLeading={<RefreshCcw01 className="size-3.5" />}
+                      >
+                        Refresh from Provider
+                      </Button>
+                    )}
                     {selectedActions.has("power-on") && (
                       <Button
                         variant="secondary"

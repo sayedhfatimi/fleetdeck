@@ -9,6 +9,7 @@ import {
   LockUnlocked01,
   Plus,
   Power01,
+  RefreshCcw01,
   RefreshCw01,
   Server04,
   Shield01,
@@ -39,6 +40,7 @@ import {
 } from "@/lib/currency";
 import { runWithToast } from "@/lib/feedback";
 import { formatLocationName } from "@/lib/providerCatalog";
+import { canRefresh, refreshWithToast } from "@/lib/refresh";
 import { availableActions } from "@/lib/resourceActions";
 
 export function DashboardPage({
@@ -77,6 +79,7 @@ export function DashboardPage({
   const powerServer = useMutation(api.servers.powerServer);
   const setProtected = useMutation(api.servers.setProtected);
   const deleteResource = useMutation(api.servers.deleteResource);
+  const refreshResource = useMutation(api.servers.refreshResource);
   const updateDeckSettings = useMutation(api.settings.updateDeckSettings);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const rowMenu = useContextMenu<ResourceInfo>();
@@ -100,6 +103,11 @@ export function DashboardPage({
 
   const handleRowMenuAction = (srv: ResourceInfo, key: string | number) => {
     const action = String(key);
+    if (action === "refresh") {
+      if (canRefresh(srv))
+        void refreshWithToast(() => refreshResource({ id: srv.id }), srv.name);
+      return;
+    }
     if (!availableActions(srv).has(action as never)) return;
     switch (action) {
       case "copy-ip":
@@ -145,7 +153,9 @@ export function DashboardPage({
 
   const dashboardItems = (srv: ResourceInfo) => {
     const allowed = availableActions(srv);
+    const refreshable = canRefresh(srv);
     const hasLifecycle =
+      refreshable ||
       allowed.has("reboot") ||
       allowed.has("power-on") ||
       allowed.has("power-off") ||
@@ -168,6 +178,11 @@ export function DashboardPage({
           </Dropdown.Item>
         )}
         {allowed.has("open-ssh") && hasLifecycle && <Dropdown.Separator />}
+        {refreshable && (
+          <Dropdown.Item id="refresh" icon={RefreshCcw01}>
+            Refresh from Provider
+          </Dropdown.Item>
+        )}
         {allowed.has("reboot") && (
           <Dropdown.Item id="reboot" icon={RefreshCw01}>
             Soft Reboot

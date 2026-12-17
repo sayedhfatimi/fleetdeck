@@ -2,6 +2,7 @@ import type { CreateServerInput, ImageInput } from "@sayedhfatimi/convex-fleet";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
 import { getFleet } from "./fleet";
+import { refreshRefusal } from "./refreshRules";
 import { sshPublicKeysFor } from "./sshKeys";
 
 const vKind = v.union(
@@ -215,6 +216,32 @@ export const deleteResource = mutation({
   handler: async (ctx, { id }) => {
     const { fleet } = await getFleet(ctx);
     await fleet.delete(ctx, id);
+  },
+});
+
+/**
+ * "Refresh from provider": queues convex-fleet's provider read of one row
+ * and returns at once (`fleet.get` shows the result when it lands). A row
+ * with nothing to read is not sent, and the reason comes back for the toast.
+ */
+export const refreshResource = mutation({
+  args: { id: v.string() },
+  returns: v.union(
+    v.object({ queued: v.literal(true) }),
+    v.object({ queued: v.literal(false), reason: v.string() }),
+  ),
+  handler: async (
+    ctx,
+    { id },
+  ): Promise<{ queued: true } | { queued: false; reason: string }> => {
+    const { fleet, state } = await getFleet(ctx);
+    const info = await fleet.get(ctx, id);
+    if (!info)
+      return { queued: false, reason: "FleetDeck has no such resource" };
+    const reason = refreshRefusal(info, state.settings?.fleetId ?? "");
+    if (reason) return { queued: false, reason };
+    await fleet.refresh(ctx, id);
+    return { queued: true };
   },
 });
 
