@@ -27,6 +27,7 @@ import {
   Dropdown,
   useContextMenu,
 } from "@/components/base/dropdown/context-menu";
+import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
@@ -185,15 +186,15 @@ function RefreshButton({
 }) {
   if (!canRefresh(resource)) return null;
   return (
-    <Button
-      variant="ghost"
-      size="xs"
-      aria-label={`Refresh ${label} from provider`}
-      title="Refresh from Provider"
-      onClick={onRefresh}
-    >
-      <RefreshCcw01 className="size-4" />
-    </Button>
+    <Tooltip title="Refresh from Provider">
+      <TooltipTrigger
+        aria-label={`Refresh ${label} from provider`}
+        onPress={onRefresh}
+        className="cursor-pointer rounded p-1 text-text-quaternary hover:bg-bg-tertiary hover:text-text-primary"
+      >
+        <RefreshCcw01 className="size-4" />
+      </TooltipTrigger>
+    </Tooltip>
   );
 }
 
