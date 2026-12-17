@@ -3,12 +3,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ContextMenuOverlay } from "./context-menu";
 
 /**
- * The menu's anchor is a `position: fixed` box at the cursor. Inside an
- * ancestor with a transform (the pages' `fd-page-in` animation keeps
- * `translate3d(0,0,0)` with fill-mode both), `fixed` is relative to that
- * ancestor, so the menu opened away from the cursor (measured: 256 px right
- * and 47 px down on a server row). Rendering the anchor into document.body
- * keeps it relative to the viewport.
+ * The menu's anchor is a `position: fixed` box at the cursor; rendered
+ * inside a transformed ancestor, `fixed` would be relative to that ancestor
+ * rather than the viewport. This checks only that ContextMenuOverlay renders
+ * the anchor through a portal into document.body, at the cursor point it is
+ * given. Where the popover then appears on screen was checked by hand in
+ * Chromium and WebKitGTK, not here.
  */
 
 const PORTAL = Symbol.for("react.portal");
