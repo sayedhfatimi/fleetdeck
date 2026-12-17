@@ -118,9 +118,9 @@ const FIREWALL_PRESETS: readonly FirewallPreset[] = [
 
 /**
  * A resource card's right-click menu: "Refresh from Provider" where
- * convex-fleet would read the row; a plain card otherwise. With text of the
- * card selected, the right-click is left to the app-wide menu, so its Copy
- * stays in reach. The menu's anchor sits inside the wrapper, so the list's
+ * convex-fleet would read the row; a plain card otherwise. A right-click on
+ * the card's selected text is left to the app-wide menu, so its Copy stays
+ * in reach. The menu's anchor sits inside the wrapper, so the list's
  * spacing sees one child per card.
  */
 function ResourceCardMenu({
